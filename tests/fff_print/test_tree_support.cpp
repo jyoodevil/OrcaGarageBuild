@@ -327,7 +327,7 @@ TEST_CASE("Tree support holds up a long bridge on a layer where waves cover anot
     };
     REQUIRE(has_waves(with_deck));
 
-    // Where the waves and the detected overhangs sit on the layers near the deck, for a failure.
+    // Where the waves and the detected overhangs sit, for a failure.
     const auto describe = [](const Slic3r::Print &print) {
         std::ostringstream out;
         out << std::fixed << std::setprecision(1);
@@ -337,9 +337,14 @@ TEST_CASE("Tree support holds up a long bridge on a layer where waves cover anot
             else
                 out << "none";
         };
-        for (const Layer *layer : print.objects().front()->layers()) {
-            if (layer->print_z < 9.5 || layer->print_z > 11.)
+        const auto layers = print.objects().front()->layers();
+        out << layers.size() << " layers to z " << (layers.empty() ? 0. : layers.back()->print_z) << "; ";
+        int listed = 0;
+        for (const Layer *layer : layers) {
+            if (layer->wave_overhang_covered_polygons.empty() && layer->loverhangs.empty())
                 continue;
+            if (++listed > 12)
+                break;
             out << "z " << layer->print_z << " waves x ";
             x_range(get_extents(layer->wave_overhang_covered_polygons));
             out << " overhangs " << layer->loverhangs.size() << " x ";

@@ -24,7 +24,6 @@
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Polyline.hpp"
-#include "libslic3r/BridgeDetector.hpp"
 #include "libslic3r/Support/SupportParameters.hpp"
 #include "libslic3r/Utils.hpp"
 #include "format.hpp"
@@ -738,29 +737,44 @@ bool TreeSupport::belt_polygon_landed(const ExPolygon &poly, double print_z) con
 
 // Orca: whether an overhang that closes a gap, such as the top of a hole or slot, spans it as a
 // bridge shorter than max_length. Each layer of the gap only steps in from its sides, so no layer
-// holds a bridge surface to measure, but together they bridge from side to side. Both ends of the
-// bridge lines have to land on the layer below, so an overhang held on one side never counts.
+// holds a bridge surface to measure, but together they bridge from side to side. Lines are run
+// across the overhang every 5 degrees, the way BridgeDetector tests directions: in some direction
+// nearly all of their length has to land on the layer below at both ends, and the longest has to
+// be shorter than max_length. An overhang held on one side, or a strip held only at its far ends,
+// never passes.
 static bool spans_short_bridge(const ExPolygons &footprint, const ExPolygons &lower_slices, coord_t line_width, coordf_t max_length)
 {
+    // A gap wider than max_length somewhere has longer lines through that point in every direction.
+    if (!offset_ex(footprint, -float(max_length / 2.)).empty())
+        return false;
     // The overhang starts a little past the edge of the layer below; reach the anchors across that.
     const Polygons anchors = expand(to_polygons(lower_slices), float(line_width));
-    Polygons       gap     = to_polygons(footprint);
-    const Vec2d    dir     = std::get<0>(detect_bridging_direction(gap, anchors));
-    const double   angle   = std::atan2(dir.y(), dir.x());
-    // Turn the bridge lines to run along x.
-    polygons_rotate(gap, -angle);
-    Polygons anchors_along = anchors;
-    polygons_rotate(anchors_along, -angle);
-    const BoundingBox box = get_extents(gap);
-    if (box.size().x() >= max_length)
-        return false;
-    // Most of the overhang one line in from each end of the lines has to sit on an anchor.
-    for (const coord_t x : { box.min.x(), coord_t(box.max.x() - line_width) }) {
-        const Polygons end = intersection(gap, Polygons{ BoundingBox(Point(x, box.min.y()), Point(x + line_width, box.max.y())).polygon() });
-        if (area(intersection(end, anchors_along)) < 0.5 * area(end))
-            return false;
+    const Polygons gap     = to_polygons(footprint);
+    for (int step = 0; step < 36; ++step) {
+        const double angle = step * PI / 36.;
+        // Turn the lines to run along x.
+        Polygons gap_along = gap;
+        polygons_rotate(gap_along, -angle);
+        Polygons anchors_turned = anchors;
+        polygons_rotate(anchors_turned, -angle);
+        ExPolygons anchors_along = union_ex(anchors_turned);
+        const BoundingBox box = get_extents(gap_along);
+        Lines lines;
+        for (coord_t y = box.min.y() + line_width / 2; y < box.max.y(); y += line_width)
+            lines.emplace_back(Point(box.min.x() - line_width, y), Point(box.max.x() + line_width, y));
+        double total = 0., anchored = 0., longest = 0.;
+        for (const Line &line : intersection_ln(lines, gap_along)) {
+            const double length = line.length();
+            total += length;
+            if (expolygons_contain(anchors_along, line.a) && expolygons_contain(anchors_along, line.b)) {
+                anchored += length;
+                longest = std::max(longest, length);
+            }
+        }
+        if (total > 0. && anchored >= 0.9 * total && longest < max_length)
+            return true;
     }
-    return true;
+    return false;
 }
 
 #define SUPPORT_SURFACES_OFFSET_PARAMETERS jtSquare, 0.
