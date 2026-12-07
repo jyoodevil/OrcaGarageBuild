@@ -1585,9 +1585,20 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
             for (const ExtrusionPaths &paths : extra_perimeters) {
                 new_perimeters.append(paths);
             }
+            // Orca: the island's overhangs the waves filled. An overhang of the same island that the
+            // waves left as bridgeable, such as a bridge beside them, keeps its walls, its bridge
+            // infill and its support, so it stays out of the clipping, the fill carve and the
+            // coverage below.
+            Polygons waved_overhang;
+            if (use_wave_overhangs && !filled_area.empty() && this->lower_slices != nullptr) {
+                const ExPolygons filled = union_ex(filled_area);
+                for (ExPolygon &part : diff_ex(to_polygons(ExPolygons{island_region}), to_polygons(*this->lower_slices)))
+                    if (overlaps(ExPolygons{part}, filled))
+                        polygons_append(waved_overhang, to_polygons(std::move(part)));
+            }
             if (use_wave_overhangs && !filled_area.empty()) {
                 // Clip normal perimeters whose inset_idx >= wave_outer across the entire
-                // geometric overhang zone of this island (island - lower_slices), not just
+                // geometric overhang zone the waves filled (waved_overhang), not just
                 // where the wave's filled_area actually reached. Earlier attempts that
                 // clipped against filled_area left walls surviving at sharp convex
                 // corners of the overhang because the wave's propagation rounds off those
@@ -1604,9 +1615,7 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
                 // leaving a ~nozzle/2 band where walls escape the clip but the wave anchors
                 // into - producing visible fragments at the transition. The raw overhang
                 // plus a perimeter-spacing anchor margin catches the full band.
-                const Polygons island_polys = to_polygons(ExPolygons{island_region});
-                const Polygons lower_raw    = to_polygons(*this->lower_slices);
-                const Polygons overhang_zone = diff(island_polys, lower_raw);
+                const Polygons &overhang_zone = waved_overhang;
                 // 1.5 spacings: tight enough that inset walls in the supported
                 // region reach close to the wave boundary, wide enough that
                 // walls actually crossing into the overhang still get clipped.
@@ -1622,8 +1631,8 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
             }
             this_islands_perimeters->swap(new_perimeters);
 
-            // Issue #47: carve fill_surfaces by the geometric overhang zone of
-            // this island (island - RAW lower_slices) instead of the wave's
+            // Issue #47: carve fill_surfaces by the geometric overhang zone the
+            // waves filled (waved_overhang, from RAW lower_slices) instead of the wave's
             // reported filled_area. Two issues this fixes:
             //  - The wave receives lower_slices grown by nozzle/2, so its
             //    overhangs polygon is inset from the actual unsupported edge,
@@ -1645,9 +1654,7 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
             // that's preferable to either failure mode above.
             Polygons fill_carve = filled_area;
             if (use_wave_overhangs && this->lower_slices != nullptr) {
-                const Polygons island_polys = to_polygons(ExPolygons{island_region});
-                const Polygons lower_raw    = to_polygons(*this->lower_slices);
-                Polygons raw_overhang       = diff(island_polys, lower_raw);
+                const Polygons &raw_overhang = waved_overhang;
                 if (! raw_overhang.empty()) {
                     // Compensate for the fill generator's overshoot past the
                     // fill_surface boundary. Two effects stack: the rectilinear
