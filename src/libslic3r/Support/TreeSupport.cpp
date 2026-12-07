@@ -744,11 +744,13 @@ bool TreeSupport::belt_polygon_landed(const ExPolygon &poly, double print_z) con
 // never passes.
 static bool spans_short_bridge(const ExPolygons &footprint, const ExPolygons &lower_slices, coord_t line_width, coordf_t max_length)
 {
+    if (line_width <= 0)
+        return false;
     // A gap wider than max_length somewhere has longer lines through that point in every direction.
     if (!offset_ex(footprint, -float(max_length / 2.)).empty())
         return false;
-    // The overhang starts a little past the edge of the layer below; reach the anchors across that.
-    const Polygons anchors = expand(to_polygons(lower_slices), float(line_width));
+    // The overhang starts up to a line or so past the edge of the layer below; reach the anchors across that.
+    const Polygons anchors = expand(to_polygons(lower_slices), float(2 * line_width));
     const Polygons gap     = to_polygons(footprint);
     for (int step = 0; step < 36; ++step) {
         const double angle = step * PI / 36.;
@@ -1213,7 +1215,9 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                 // the top of a hole, is a bridge across it and needs no support either.
                 else if (max_bridge_length > 0 && cluster.min_layer > 0 &&
                          spans_short_bridge(cluster.merged_poly, m_object->get_layer(cluster.min_layer - 1)->lslices_extrudable,
-                                            coord_t(extrusion_width_scaled), max_bridge_length)) {
+                                            // A line width of 0 is automatic; space the test lines a nozzle apart then.
+                                            coord_t(extrusion_width_scaled > 0 ? extrusion_width_scaled : scale_(nozzle_diameter)),
+                                            max_bridge_length)) {
                     cluster.is_small_overhang = true;
                 }
             }
