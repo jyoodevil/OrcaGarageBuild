@@ -1211,15 +1211,6 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                 if (bbox_sz.x() < 2 * extrusion_width_scaled || bbox_sz.y() < 2 * extrusion_width_scaled) {
                     cluster.is_small_overhang = true;
                 }
-                // Orca: 4. an overhang that closes a gap shorter than the max bridge length, such as
-                // the top of a hole, is a bridge across it and needs no support either.
-                else if (max_bridge_length > 0 && cluster.min_layer > 0 &&
-                         spans_short_bridge(cluster.merged_poly, m_object->get_layer(cluster.min_layer - 1)->lslices_extrudable,
-                                            // A line width of 0 is automatic; space the test lines a nozzle apart then.
-                                            coord_t(extrusion_width_scaled > 0 ? extrusion_width_scaled : scale_(nozzle_diameter)),
-                                            max_bridge_length)) {
-                    cluster.is_small_overhang = true;
-                }
             }
 
 #ifdef SUPPORT_TREE_DEBUG_TO_SVG
@@ -1233,6 +1224,47 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                 { cluster.merged_poly,{"overhang", "blue", 0.5} },
                 { cluster.is_cantilever? layer1->cantilevers: offset_ex(cluster.merged_poly, -1 * extrusion_width_scaled), {cluster.is_cantilever ? "cantilever":"erode1","green",0.5}} });
 #endif
+        }
+
+        // Orca: 4. overhangs that close a gap shorter than the max bridge length, such as the top of
+        // a hole, bridge across it and need no support either. Each side of a hole steps in as a
+        // cluster of its own, and the two meet on the last layer, so the clusters that touch on
+        // overlapping or neighbouring layers are taken together.
+        if (max_bridge_length > 0) {
+            // A line width of 0 is automatic; space the test lines a nozzle apart then.
+            const coord_t bridge_line_width = coord_t(extrusion_width_scaled > 0 ? extrusion_width_scaled : scale_(nozzle_diameter));
+            std::vector<OverhangCluster *> candidates;
+            for (auto &cluster : overhangClusters)
+                if (!cluster.is_small_overhang && !cluster.is_sharp_tail && !cluster.is_cantilever && cluster.min_layer > 0)
+                    candidates.push_back(&cluster);
+            std::vector<bool> taken(candidates.size(), false);
+            for (size_t i = 0; i < candidates.size(); ++i) {
+                if (taken[i])
+                    continue;
+                std::vector<size_t> group{ i };
+                taken[i] = true;
+                for (size_t k = 0; k < group.size(); ++k) {
+                    const OverhangCluster &a = *candidates[group[k]];
+                    for (size_t j = 0; j < candidates.size(); ++j) {
+                        const OverhangCluster &b = *candidates[j];
+                        if (taken[j] || b.min_layer > a.max_layer + 1 || a.min_layer > b.max_layer + 1 ||
+                            !a.merged_bbox.overlap(b.merged_bbox) || !overlaps(a.merged_poly, b.merged_poly))
+                            continue;
+                        taken[j] = true;
+                        group.push_back(j);
+                    }
+                }
+                ExPolygons footprint;
+                int        min_layer = candidates[i]->min_layer;
+                for (size_t g : group) {
+                    append(footprint, candidates[g]->merged_poly);
+                    min_layer = std::min(min_layer, candidates[g]->min_layer);
+                }
+                if (spans_short_bridge(union_ex(footprint), m_object->get_layer(min_layer - 1)->lslices_extrudable, bridge_line_width,
+                                       max_bridge_length))
+                    for (size_t g : group)
+                        candidates[g]->is_small_overhang = true;
+            }
         }
     }
 

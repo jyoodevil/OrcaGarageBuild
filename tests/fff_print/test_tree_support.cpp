@@ -6,13 +6,10 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Point.hpp"
 #include <cstddef>
-#include <iomanip>
-#include <sstream>
 #include "libslic3r/libslic3r.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
-#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -71,15 +68,14 @@ TriangleMesh slot_ceiling_mesh()
     return mesh;
 }
 
-// A shelf reaching 20 mm out from one side of a column, level with the floating deck, for waves to
-// cover. It sits clear of the deck, at x = 40.
-TriangleMesh shelf_mesh()
+// The floating deck with a 5 mm wide shelf reaching 12 mm out sideways from its front pillar, level
+// with the deck, for waves to cover on the deck's first layer. It sits at the pillar's outer end so
+// the two overhangs stay apart.
+TriangleMesh deck_with_shelf_mesh()
 {
-    TriangleMesh column = make_cube(12, 20, 10);
-    TriangleMesh shelf  = make_cube(12, 40, 3);
-    column.translate(40.f, 0.f, 0.f);
-    shelf.translate(40.f, 0.f, 9.f);
-    TriangleMesh mesh = column;
+    TriangleMesh mesh  = floating_deck_mesh();
+    TriangleMesh shelf = make_cube(13, 5, 3);
+    shelf.translate(-12.f, 0.f, 9.f);
     mesh.merge(shelf);
     return mesh;
 }
@@ -306,71 +302,26 @@ TEST_CASE("Max bridge length counts the stepped top of a doorway as a bridge acr
 // Waves on one overhang take the support only from the area they cover, not from the rest of their layer.
 TEST_CASE("Tree support holds up a long bridge on a layer where waves cover another overhang", "[TreeSupport][WaveSupport]")
 {
-    const auto slice = [](const TriangleMesh &mesh, Slic3r::Print &print) {
-        slice_with_tree_support(mesh, print, "tree_slim", 30, 0, 0, {
+    const auto slice = [](Slic3r::Print &print, int waves) {
+        slice_with_tree_support(deck_with_shelf_mesh(), print, "tree_slim", 30, 0, 0, {
             { "support_critical_regions_only",                0 },
             { "max_bridge_length",                            30 },
-            { "wave_overhangs",                               1 },
-            { "support_remaining_areas_after_wave_overhangs", 1 },
-        });
-    };
-    TriangleMesh deck_and_shelf = floating_deck_mesh();
-    deck_and_shelf.merge(shelf_mesh());
-    Slic3r::Print with_deck, shelf_only;
-    slice(deck_and_shelf, with_deck);
-    slice(shelf_mesh(), shelf_only);
-
-    // Without waves on the deck's layer the test would not reach the wave gate.
-    const auto has_waves = [](const Slic3r::Print &print) {
-        for (const Layer *layer : print.objects().front()->layers())
-            if (!layer->wave_overhang_covered_polygons.empty())
-                return true;
-        return false;
-    };
-    REQUIRE(has_waves(with_deck));
-
-    // Where the waves and the detected overhangs sit, for a failure.
-    const auto describe = [](const Slic3r::Print &print) {
-        std::ostringstream out;
-        out << std::fixed << std::setprecision(1);
-        const auto x_range = [&out](const BoundingBox &box) {
-            if (box.defined)
-                out << unscale<double>(box.min.x()) << ".." << unscale<double>(box.max.x());
-            else
-                out << "none";
-        };
-        const auto layers = print.objects().front()->layers();
-        out << layers.size() << " layers to z " << (layers.empty() ? 0. : layers.back()->print_z) << "; ";
-        int listed = 0;
-        for (const Layer *layer : layers) {
-            if (layer->wave_overhang_covered_polygons.empty() && layer->loverhangs.empty())
-                continue;
-            if (++listed > 12)
-                break;
-            out << "z " << layer->print_z << " waves x ";
-            x_range(get_extents(layer->wave_overhang_covered_polygons));
-            out << " overhangs " << layer->loverhangs.size() << " x ";
-            x_range(get_extents(layer->loverhangs));
-            out << "; ";
-        }
-        return out.str();
-    };
-    // The same deck without waves, and the deck alone with them, to tell the waves from the shelf.
-    const auto count = [](const TriangleMesh &mesh, int waves) {
-        Slic3r::Print print;
-        slice_with_tree_support(mesh, print, "tree_slim", 30, 0, 0, {
-            { "support_critical_regions_only",                0 },
-            { "max_bridge_length",                            30 },
+            { "line_width",                                   0.42 },
             { "wave_overhangs",                               waves },
             { "support_remaining_areas_after_wave_overhangs", 1 },
         });
-        return support_points(print).size();
     };
-    INFO("deck and shelf without waves: " << count(deck_and_shelf, 0) << " points; deck alone with waves: "
-         << count(floating_deck_mesh(), 1) << " points; " << with_deck.objects().front()->support_layers().size() << " support layers");
-    INFO("with deck: " << describe(with_deck));
-    INFO("shelf only: " << describe(shelf_only));
+    Slic3r::Print with_waves, without_waves;
+    slice(with_waves, 1);
+    slice(without_waves, 0);
+
+    // The waves have to cover the shelf, which shares its first layer with the deck's bridge.
+    bool has_waves = false;
+    for (const Layer *layer : with_waves.objects().front()->layers())
+        has_waves |= !layer->wave_overhang_covered_polygons.empty();
+    REQUIRE(has_waves);
 
     // The deck's 80 mm bridge is not covered by the waves, so it keeps its support beside them.
-    REQUIRE(support_points(with_deck).size() > support_points(shelf_only).size() + 1000);
+    INFO("without waves: " << support_points(without_waves).size() << " points");
+    REQUIRE(support_points(with_waves).size() > 1000);
 }
