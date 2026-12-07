@@ -84,6 +84,28 @@ TriangleMesh shelf_mesh()
     return mesh;
 }
 
+// A 10 mm thick wall with a 6 mm wide doorway through it. Its top closes the way the top of a hole
+// does: 0.6 mm in from each side on each of five 0.2 mm layers, from z = 10.
+TriangleMesh stepped_slot_mesh()
+{
+    TriangleMesh mesh  = make_cube(10, 12, 20);
+    TriangleMesh right = make_cube(10, 12, 20);
+    right.translate(0.f, 18.f, 0.f);
+    mesh.merge(right);
+    for (int step = 1; step <= 5; ++step) {
+        const float z     = 10.f + 0.2f * float(step - 1);
+        const float reach = 0.6f * float(step);
+        // Each step overlaps the wall beside it rather than touching it.
+        TriangleMesh left_step  = make_cube(10, 1 + reach, 20 - z);
+        TriangleMesh right_step = make_cube(10, 1 + reach, 20 - z);
+        left_step.translate(0.f, 11.f, z);
+        right_step.translate(0.f, 18.f - reach, z);
+        mesh.merge(left_step);
+        mesh.merge(right_step);
+    }
+    return mesh;
+}
+
 TriangleMesh scaled(TestMesh id, float scale)
 {
     TriangleMesh mesh = Slic3r::Test::mesh(id);
@@ -245,28 +267,38 @@ TEST_CASE("Tree support toolpaths do not depend on the MST tie order", "[TreeSup
     });
 }
 
+// Tree support points with every overhang supported but the bridges shorter than max_bridge_length.
+static size_t bridge_limited_points(const TriangleMesh &mesh, double max_bridge_length)
+{
+    Slic3r::Print print;
+    slice_with_tree_support(mesh, print, "tree_slim", 30, 0, 0, {
+        { "support_critical_regions_only", 0 },
+        { "support_remove_small_overhang", 1 },
+        { "max_bridge_length",             max_bridge_length },
+    });
+    return support_points(print).size();
+}
+
 // The limit is compared with how far a bridge's lines run, not with the longer side of the area
 // it covers.
 TEST_CASE("Max bridge length measures a bridge along its lines", "[TreeSupport][BridgeLength]")
 {
     // A 1000 mm limit leaves every bridge here unsupported, so it is the baseline to compare with.
-    const auto point_count = [](const TriangleMesh &mesh, double max_bridge_length) {
-        Slic3r::Print print;
-        slice_with_tree_support(mesh, print, "tree_slim", 30, 0, 0, {
-            { "support_critical_regions_only", 0 },
-            { "max_bridge_length",             max_bridge_length },
-        });
-        return support_points(print).size();
-    };
-
     // The deck's lines run 80 mm, past a 30 mm limit.
-    const size_t deck_limited   = point_count(floating_deck_mesh(), 30.);
-    const size_t deck_unlimited = point_count(floating_deck_mesh(), 1000.);
+    const size_t deck_limited   = bridge_limited_points(floating_deck_mesh(), 30.);
+    const size_t deck_unlimited = bridge_limited_points(floating_deck_mesh(), 1000.);
     REQUIRE(deck_limited > 1000);
     REQUIRE(deck_limited > deck_unlimited);
 
     // The slot is 70 mm long, but its lines run 8 mm, so a 30 mm limit leaves it unsupported too.
-    REQUIRE(point_count(slot_ceiling_mesh(), 30.) == point_count(slot_ceiling_mesh(), 1000.));
+    REQUIRE(bridge_limited_points(slot_ceiling_mesh(), 30.) == bridge_limited_points(slot_ceiling_mesh(), 1000.));
+}
+
+// No layer of the doorway's top holds a bridge surface, but together its steps bridge the 6 mm.
+TEST_CASE("Max bridge length counts the stepped top of a doorway as a bridge across it", "[TreeSupport][BridgeLength]")
+{
+    REQUIRE(bridge_limited_points(stepped_slot_mesh(), 3.) > 0);
+    REQUIRE(bridge_limited_points(stepped_slot_mesh(), 30.) == 0);
 }
 
 // Waves on one overhang take the support only from the area they cover, not from the rest of their layer.

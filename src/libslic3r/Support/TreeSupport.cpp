@@ -24,6 +24,7 @@
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Polyline.hpp"
+#include "libslic3r/BridgeDetector.hpp"
 #include "libslic3r/Support/SupportParameters.hpp"
 #include "libslic3r/Utils.hpp"
 #include "format.hpp"
@@ -735,6 +736,33 @@ bool TreeSupport::belt_polygon_landed(const ExPolygon &poly, double print_z) con
     return print_z <= min_floor;
 }
 
+// Orca: whether an overhang that closes a gap, such as the top of a hole or slot, spans it as a
+// bridge shorter than max_length. Each layer of the gap only steps in from its sides, so no layer
+// holds a bridge surface to measure, but together they bridge from side to side. Both ends of the
+// bridge lines have to land on the layer below, so an overhang held on one side never counts.
+static bool spans_short_bridge(const ExPolygons &footprint, const ExPolygons &lower_slices, coord_t line_width, coordf_t max_length)
+{
+    // The overhang starts a little past the edge of the layer below; reach the anchors across that.
+    const Polygons anchors = expand(to_polygons(lower_slices), float(line_width));
+    Polygons       gap     = to_polygons(footprint);
+    const Vec2d    dir     = std::get<0>(detect_bridging_direction(gap, anchors));
+    const double   angle   = std::atan2(dir.y(), dir.x());
+    // Turn the bridge lines to run along x.
+    polygons_rotate(gap, -angle);
+    Polygons anchors_along = anchors;
+    polygons_rotate(anchors_along, -angle);
+    const BoundingBox box = get_extents(gap);
+    if (box.size().x() >= max_length)
+        return false;
+    // Most of the overhang one line in from each end of the lines has to sit on an anchor.
+    for (const coord_t x : { box.min.x(), coord_t(box.max.x() - line_width) }) {
+        const Polygons end = intersection(gap, Polygons{ BoundingBox(Point(x, box.min.y()), Point(x + line_width, box.max.y())).polygon() });
+        if (area(intersection(end, anchors_along)) < 0.5 * area(end))
+            return false;
+    }
+    return true;
+}
+
 #define SUPPORT_SURFACES_OFFSET_PARAMETERS jtSquare, 0.
 void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
 {
@@ -1165,6 +1193,13 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                 auto erode1 = offset_ex(cluster.merged_poly, -1 * extrusion_width_scaled);
                 Point bbox_sz = get_extents(erode1).size();
                 if (bbox_sz.x() < 2 * extrusion_width_scaled || bbox_sz.y() < 2 * extrusion_width_scaled) {
+                    cluster.is_small_overhang = true;
+                }
+                // Orca: 4. an overhang that closes a gap shorter than the max bridge length, such as
+                // the top of a hole, is a bridge across it and needs no support either.
+                else if (max_bridge_length > 0 && cluster.min_layer > 0 &&
+                         spans_short_bridge(cluster.merged_poly, m_object->get_layer(cluster.min_layer - 1)->lslices_extrudable,
+                                            coord_t(extrusion_width_scaled), max_bridge_length)) {
                     cluster.is_small_overhang = true;
                 }
             }

@@ -231,7 +231,7 @@ When wave overhangs are on, generate supports only for overhang areas that *were
 - The wave-covered area is taken out of the detected overhangs on its layer; everything else on that layer, such as a long bridge beside the waves, is supported as usual. Tree support also takes out the walls kept around the waves (`wave_overhang_outer_perimeters`), which print over air too, plus one line, and drops the slivers left along the edge.
 - Explicit support enforcers still apply normally.
 - **Tuning:** turn on for conservative prints where wave coverage might miss edge cases; you get supports only where the wave algorithm gave up.
-- **Supporting only long bridges:** turn off *Support critical regions only* and set *Max bridge length*. Simple bridges stay bridges rather than waves, and tree support supports those whose lines run longer than the limit. A bridge's length is measured along its lines, so a long slot bridged across its width counts as the width.
+- **Supporting only long bridges:** turn off *Support critical regions only* and set *Max bridge length*. Simple bridges stay bridges rather than waves, and tree support supports those whose lines run longer than the limit. A bridge's length is measured along its lines, so a long slot bridged across its width counts as the width. With *Remove small overhangs* on, the top of a hole or slot, which closes in steps over a few layers too narrow for waves, counts as a bridge across the hole when both of its sides are held by the layer below.
 
 ### Debug
 
