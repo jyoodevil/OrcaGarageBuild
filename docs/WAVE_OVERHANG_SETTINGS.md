@@ -227,9 +227,11 @@ Number of solid floor layers placed directly above a wave region. **Authoritativ
 
 When wave overhangs are on, generate supports only for overhang areas that *weren't* filled by wave toolpaths.
 
-- **Type:** bool · **Default:** `false`
+- **Type:** bool · **Default:** `true`
+- The wave-covered area is taken out of the detected overhangs on its layer; everything else on that layer, such as a long bridge beside the waves, is supported as usual. Tree support also takes out the walls kept around the waves (`wave_overhang_outer_perimeters`), which print over air too, plus one line, and drops the slivers left along the edge.
 - Explicit support enforcers still apply normally.
 - **Tuning:** turn on for conservative prints where wave coverage might miss edge cases; you get supports only where the wave algorithm gave up.
+- **Supporting only long bridges:** turn off *Support critical regions only* and set *Max bridge length*. Simple bridges stay bridges rather than waves, and tree support supports those whose lines run longer than the limit. A bridge's length is measured along its lines, so a long slot bridged across its width counts as the width.
 
 ### Debug
 
@@ -252,7 +254,7 @@ All user-facing options are now plumbed end-to-end. The table below notes mode e
 | `wave_overhang_travel_speed` | Fully plumbed; `GCodeWriter::travel_to_*` extended with optional per-move override, applied around wave extrusions. |
 | `wave_overhang_fan_speed` | Fully plumbed; new `;_WAVE_OVERHANG_FAN_START/END` marker emitted around wave paths and handled in `CoolingBuffer` to drive the part-cooling fan percentage. |
 | `wave_overhang_min_angle` | **Inert (save-only).** Kept on the profile but not enforced; Orca's upstream *Detect overhang walls* + *Overhang reverse threshold* (Strength tab) is the real slope filter. See key description above. |
-| `support_remaining_areas_after_wave_overhangs` | Fully plumbed; residual polygons (wave-uncovered area) are collected and passed into Orca's support generation as enforcer regions. |
+| `support_remaining_areas_after_wave_overhangs` | Fully plumbed; the wave-covered area is subtracted from the overhangs normal and tree support detect on each layer. |
 | `wave_overhang_min_new_area` | Develop mode only. |
 
 ---

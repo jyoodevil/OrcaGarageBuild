@@ -1241,22 +1241,27 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
             m_object->remove_bridges_from_contacts(lower_layer, layer, extrusion_width_scaled, &layer->loverhangs, max_bridge_length, break_bridge);
         }
 
-        // Orca: on layers where wave overhangs generated coverage, clear detected
-        // overhangs + cantilevers so tree support doesn't seed trunks there.
+        // Orca: on layers where wave overhangs generated coverage, take the covered area out of
+        // the detected overhangs + cantilevers so tree support doesn't seed trunks under the waves.
+        // What the waves leave uncovered on the layer, such as a long bridge beside them, keeps
+        // its support. The coverage is grown by the walls kept around the waves, which print over
+        // air too, plus one line, and the opening drops the slivers left along its edge.
         // Enforcers are appended AFTER this point and therefore unaffected.
         // Gate: any printing region with wave_overhangs && support_remaining_areas_after_wave_overhangs.
         if (!layer->wave_overhang_covered_polygons.empty()) {
             bool wave_support_gate = false;
+            int  wave_walls        = 0;
             for (size_t ri = 0; ri < m_object->num_printing_regions(); ++ri) {
                 const PrintRegionConfig &rc = m_object->printing_region(ri).config();
                 if (rc.wave_overhangs.value && rc.support_remaining_areas_after_wave_overhangs.value) {
                     wave_support_gate = true;
-                    break;
+                    wave_walls        = std::max(wave_walls, rc.wave_overhang_outer_perimeters.value);
                 }
             }
             if (wave_support_gate) {
-                layer->loverhangs.clear();
-                layer->cantilevers.clear();
+                const Polygons covered = expand(layer->wave_overhang_covered_polygons, float((wave_walls + 1) * extrusion_width_scaled));
+                layer->loverhangs  = opening_ex(diff_ex(layer->loverhangs, covered), float(extrusion_width_scaled));
+                layer->cantilevers = opening_ex(diff_ex(layer->cantilevers, covered), float(extrusion_width_scaled));
             }
         }
 

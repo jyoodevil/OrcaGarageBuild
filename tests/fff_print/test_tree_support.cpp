@@ -38,6 +38,49 @@ TriangleMesh two_tier_mesh()
     return mesh;
 }
 
+// A 12 mm wide deck held up only at its ends, by two pillars 80 mm apart, so its bridge lines run
+// the 80 mm between them.
+TriangleMesh floating_deck_mesh()
+{
+    TriangleMesh front = make_cube(12, 10, 10);
+    TriangleMesh back  = make_cube(12, 10, 10);
+    TriangleMesh deck  = make_cube(12, 100, 3);
+    back.translate(0.f, 90.f, 0.f);
+    // The deck overlaps the pillars rather than resting on them; a coplanar join slices ambiguously.
+    deck.translate(0.f, 0.f, 9.f);
+    TriangleMesh mesh = front;
+    mesh.merge(back);
+    mesh.merge(deck);
+    return mesh;
+}
+
+// A deck on two walls 8 mm apart. It is 70 mm long, but its bridge lines run the 8 mm across.
+TriangleMesh slot_ceiling_mesh()
+{
+    TriangleMesh left  = make_cube(5, 70, 10);
+    TriangleMesh right = make_cube(5, 70, 10);
+    TriangleMesh deck  = make_cube(18, 70, 3);
+    right.translate(13.f, 0.f, 0.f);
+    deck.translate(0.f, 0.f, 9.f);
+    TriangleMesh mesh = left;
+    mesh.merge(right);
+    mesh.merge(deck);
+    return mesh;
+}
+
+// A shelf reaching 20 mm out from one side of a column, level with the floating deck, for waves to
+// cover. It sits clear of the deck, at x = 40.
+TriangleMesh shelf_mesh()
+{
+    TriangleMesh column = make_cube(12, 20, 10);
+    TriangleMesh shelf  = make_cube(12, 40, 3);
+    column.translate(40.f, 0.f, 0.f);
+    shelf.translate(40.f, 0.f, 9.f);
+    TriangleMesh mesh = column;
+    mesh.merge(shelf);
+    return mesh;
+}
+
 TriangleMesh scaled(TestMesh id, float scale)
 {
     TriangleMesh mesh = Slic3r::Test::mesh(id);
@@ -197,4 +240,58 @@ TEST_CASE("Tree support toolpaths do not depend on the MST tie order", "[TreeSup
         { "tree_support_branch_angle",    40 },
         { "support_line_width",           0.4 },
     });
+}
+
+// The limit is compared with how far a bridge's lines run, not with the longer side of the area
+// it covers.
+TEST_CASE("Max bridge length measures a bridge along its lines", "[TreeSupport][BridgeLength]")
+{
+    // A 1000 mm limit leaves every bridge here unsupported, so it is the baseline to compare with.
+    const auto point_count = [](const TriangleMesh &mesh, double max_bridge_length) {
+        Slic3r::Print print;
+        slice_with_tree_support(mesh, print, "tree_slim", 30, 0, 0, {
+            { "support_critical_regions_only", 0 },
+            { "max_bridge_length",             max_bridge_length },
+        });
+        return support_points(print).size();
+    };
+
+    // The deck's lines run 80 mm, past a 30 mm limit.
+    const size_t deck_limited   = point_count(floating_deck_mesh(), 30.);
+    const size_t deck_unlimited = point_count(floating_deck_mesh(), 1000.);
+    REQUIRE(deck_limited > 1000);
+    REQUIRE(deck_limited > deck_unlimited);
+
+    // The slot is 70 mm long, but its lines run 8 mm, so a 30 mm limit leaves it unsupported too.
+    REQUIRE(point_count(slot_ceiling_mesh(), 30.) == point_count(slot_ceiling_mesh(), 1000.));
+}
+
+// Waves on one overhang take the support only from the area they cover, not from the rest of their layer.
+TEST_CASE("Tree support holds up a long bridge on a layer where waves cover another overhang", "[TreeSupport][WaveSupport]")
+{
+    const auto slice = [](const TriangleMesh &mesh, Slic3r::Print &print) {
+        slice_with_tree_support(mesh, print, "tree_slim", 30, 0, 0, {
+            { "support_critical_regions_only",                0 },
+            { "max_bridge_length",                            30 },
+            { "wave_overhangs",                               1 },
+            { "support_remaining_areas_after_wave_overhangs", 1 },
+        });
+    };
+    TriangleMesh deck_and_shelf = floating_deck_mesh();
+    deck_and_shelf.merge(shelf_mesh());
+    Slic3r::Print with_deck, shelf_only;
+    slice(deck_and_shelf, with_deck);
+    slice(shelf_mesh(), shelf_only);
+
+    // Without waves on the deck's layer the test would not reach the wave gate.
+    const auto has_waves = [](const Slic3r::Print &print) {
+        for (const Layer *layer : print.objects().front()->layers())
+            if (!layer->wave_overhang_covered_polygons.empty())
+                return true;
+        return false;
+    };
+    REQUIRE(has_waves(with_deck));
+
+    // The deck's 80 mm bridge is not covered by the waves, so it keeps its support beside them.
+    REQUIRE(support_points(with_deck).size() > support_points(shelf_only).size() + 1000);
 }

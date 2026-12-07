@@ -5352,7 +5352,12 @@ void PrintObject::remove_bridges_from_contacts(
             if (surface.surface_type == stBottomBridge && surface.bridge_angle != -1) {
                 auto bbox      = get_extents(surface.expolygon);
                 auto bbox_size = bbox.size();
-                if (bbox_size[0] < max_bridge_length && bbox_size[1] < max_bridge_length)
+                // Orca: a bridge is as long as its lines run, which is its extent along
+                // bridge_angle. The longer side of the bounding box would make a slot bridged
+                // across its width as long as the slot itself.
+                ExPolygon along_lines = surface.expolygon;
+                along_lines.rotate(-surface.bridge_angle);
+                if (get_extents(along_lines).size().x() < max_bridge_length)
                     polygons_append(bridges, surface.expolygon);
                 else {
                     if (break_bridge) {
