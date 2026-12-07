@@ -6,10 +6,13 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Point.hpp"
 #include <cstddef>
+#include <iomanip>
+#include <sstream>
 #include "libslic3r/libslic3r.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -291,6 +294,30 @@ TEST_CASE("Tree support holds up a long bridge on a layer where waves cover anot
         return false;
     };
     REQUIRE(has_waves(with_deck));
+
+    // Where the waves and the detected overhangs sit on the layers near the deck, for a failure.
+    const auto describe = [](const Slic3r::Print &print) {
+        std::ostringstream out;
+        out << std::fixed << std::setprecision(1);
+        const auto x_range = [&out](const BoundingBox &box) {
+            if (box.defined)
+                out << unscale<double>(box.min.x()) << ".." << unscale<double>(box.max.x());
+            else
+                out << "none";
+        };
+        for (const Layer *layer : print.objects().front()->layers()) {
+            if (layer->print_z < 9.5 || layer->print_z > 11.)
+                continue;
+            out << "z " << layer->print_z << " waves x ";
+            x_range(get_extents(layer->wave_overhang_covered_polygons));
+            out << " overhangs " << layer->loverhangs.size() << " x ";
+            x_range(get_extents(layer->loverhangs));
+            out << "; ";
+        }
+        return out.str();
+    };
+    INFO("with deck: " << describe(with_deck));
+    INFO("shelf only: " << describe(shelf_only));
 
     // The deck's 80 mm bridge is not covered by the waves, so it keeps its support beside them.
     REQUIRE(support_points(with_deck).size() > support_points(shelf_only).size() + 1000);
