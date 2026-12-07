@@ -275,6 +275,8 @@ static size_t bridge_limited_points(const TriangleMesh &mesh, double max_bridge_
         { "support_critical_regions_only", 0 },
         { "support_remove_small_overhang", 1 },
         { "max_bridge_length",             max_bridge_length },
+        // An automatic (0) line width leaves each layer's overhang its own cluster.
+        { "line_width",                    0.42 },
     });
     return support_points(print).size();
 }
@@ -353,6 +355,19 @@ TEST_CASE("Tree support holds up a long bridge on a layer where waves cover anot
         }
         return out.str();
     };
+    // The same deck without waves, and the deck alone with them, to tell the waves from the shelf.
+    const auto count = [](const TriangleMesh &mesh, int waves) {
+        Slic3r::Print print;
+        slice_with_tree_support(mesh, print, "tree_slim", 30, 0, 0, {
+            { "support_critical_regions_only",                0 },
+            { "max_bridge_length",                            30 },
+            { "wave_overhangs",                               waves },
+            { "support_remaining_areas_after_wave_overhangs", 1 },
+        });
+        return support_points(print).size();
+    };
+    INFO("deck and shelf without waves: " << count(deck_and_shelf, 0) << " points; deck alone with waves: "
+         << count(floating_deck_mesh(), 1) << " points; " << with_deck.objects().front()->support_layers().size() << " support layers");
     INFO("with deck: " << describe(with_deck));
     INFO("shelf only: " << describe(shelf_only));
 
