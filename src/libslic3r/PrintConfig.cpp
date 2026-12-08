@@ -2475,6 +2475,52 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(10));
 
+    def = this->add("support_wave_max_reach", coFloat);
+    def->label = L("Max wave reach");
+    def->category = L("Support");
+    def->tooltip = L("How far wave overhangs reach out from the wall that holds them before they need support. Past it, tree "
+                     "support puts rows of support under the waves, spaced by this reach and the span support density. Find "
+                     "it with the bridge and wave support calibration. 0 leaves waves unsupported however far they reach.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("support_span_density", coPercent);
+    def->label = L("Span support density");
+    def->category = L("Support");
+    def->tooltip = L("How many rows of support tree support puts under a bridge longer than the max bridge length, or under "
+                     "waves past the max wave reach. At 1% the rows are one max bridge length or wave reach apart, so no "
+                     "unsupported stretch is longer than the limit. Higher densities bring them closer: at 50% they are half "
+                     "that apart. 100% supports the whole bridge or wave area, and 0% leaves it unsupported.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(100));
+
+    def = this->add("support_bridge_top_z_distance", coFloat);
+    def->label = L("Bridge top Z distance");
+    def->category = L("Support");
+    def->tooltip = L("Z gap between the top of tree support and a bridge, measured from the bottom of the bridge lines, which "
+                     "hang below their layer with thick bridges. Bridges sag into the support, so they usually need a wider "
+                     "gap than other overhangs. 0, or any gap below Top Z distance, uses Top Z distance.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("support_wave_top_z_distance", coFloat);
+    def->label = L("Wave top Z distance");
+    def->category = L("Support");
+    def->tooltip = L("Z gap between the top of tree support and wave overhangs. Waves curl up away from the support rather than "
+                     "sag into it, so they can need a different gap from bridges. 0, or any gap below Top Z distance, uses Top "
+                     "Z distance.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
     def = this->add("machine_end_gcode", coString);
     def->label = L("End G-code");
     def->tooltip = L("Add end G-code when finishing the entire print.");

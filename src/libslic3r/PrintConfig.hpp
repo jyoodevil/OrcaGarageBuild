@@ -1298,6 +1298,11 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionInt,                 elefant_foot_compensation_layers))
     ((ConfigOptionPercent,             elefant_foot_layers_density))
     ((ConfigOptionFloat,               max_bridge_length))
+    // Orca: rows of support under bridges past max_bridge_length and waves past support_wave_max_reach.
+    ((ConfigOptionFloat,               support_wave_max_reach))
+    ((ConfigOptionPercent,             support_span_density))
+    ((ConfigOptionFloat,               support_bridge_top_z_distance))
+    ((ConfigOptionFloat,               support_wave_top_z_distance))
     ((ConfigOptionFloatOrPercent,      line_width))
     // Force the generation of solid shells between adjacent materials/volumes.
     ((ConfigOptionBool,                interface_shells))

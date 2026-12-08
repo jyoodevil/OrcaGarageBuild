@@ -80,6 +80,16 @@ TriangleMesh deck_with_shelf_mesh()
     return mesh;
 }
 
+// A 10 mm square column with a shelf reaching 40 mm out from one side of its top, for waves.
+TriangleMesh wave_shelf_mesh()
+{
+    TriangleMesh mesh  = make_cube(10, 10, 10);
+    TriangleMesh shelf = make_cube(50, 10, 3);
+    shelf.translate(0.f, 0.f, 9.f);
+    mesh.merge(shelf);
+    return mesh;
+}
+
 // A 10 mm thick wall with a 6 mm wide doorway through it. Its top closes the way the top of a hole
 // does: 0.6 mm in from each side on each of five 0.2 mm layers, from z = 10.
 TriangleMesh stepped_slot_mesh()
@@ -324,4 +334,76 @@ TEST_CASE("Tree support holds up a long bridge on a layer where waves cover anot
     // The deck's 80 mm bridge is not covered by the waves, so it keeps its support beside them.
     INFO("without waves: " << support_points(without_waves).size() << " points");
     REQUIRE(support_points(with_waves).size() > 1000);
+}
+
+// The highest layer that holds support.
+static double top_support_z(const Slic3r::Print &print)
+{
+    double top = 0.;
+    for (const SupportLayer *layer : print.objects().front()->support_layers())
+        if (!layer->support_fills.entities.empty())
+            top = std::max(top, layer->print_z);
+    return top;
+}
+
+// The deck's lines run 80 mm, so with a 30 mm limit 1% keeps two rows of support across it.
+TEST_CASE("Span support density keeps rows of support under a long bridge", "[TreeSupport][SpanSupport]")
+{
+    const auto points = [](int density) {
+        Slic3r::Print print;
+        slice_with_tree_support(floating_deck_mesh(), print, "tree_slim", 30, 0, 0, {
+            { "support_critical_regions_only", 0 },
+            { "max_bridge_length",             30 },
+            { "line_width",                    0.42 },
+            { "support_span_density",          density },
+        });
+        return support_points(print).size();
+    };
+    const size_t rows = points(1);
+    REQUIRE(rows > 0);
+    REQUIRE(rows < points(100));
+    REQUIRE(points(0) == 0);
+}
+
+// 0.8 mm against a 0.2 mm top Z distance moves the deck's support three 0.2 mm layers down.
+TEST_CASE("Bridge top Z distance lowers the support under a bridge", "[TreeSupport][SpanSupport]")
+{
+    const auto top = [](double gap) {
+        Slic3r::Print print;
+        slice_with_tree_support(floating_deck_mesh(), print, "tree_slim", 30, 0, 0, {
+            { "support_critical_regions_only", 0 },
+            { "max_bridge_length",             30 },
+            { "line_width",                    0.42 },
+            { "layer_height",                  0.2 },
+            { "thick_bridges",                 0 },
+            { "support_top_z_distance",        0.2 },
+            { "support_bridge_top_z_distance", gap },
+        });
+        return top_support_z(print);
+    };
+    REQUIRE(top(0.8) < top(0.) - 0.5);
+}
+
+// The shelf's waves reach 40 mm; a 20 mm max wave reach keeps a row of support under them.
+TEST_CASE("Max wave reach keeps rows of support under waves past it", "[TreeSupport][SpanSupport]")
+{
+    const auto slice = [](Slic3r::Print &print, int reach) {
+        slice_with_tree_support(wave_shelf_mesh(), print, "tree_slim", 30, 0, 0, {
+            { "support_critical_regions_only",                0 },
+            { "line_width",                                   0.42 },
+            { "wave_overhangs",                               1 },
+            { "support_remaining_areas_after_wave_overhangs", 1 },
+            { "support_wave_max_reach",                       reach },
+            { "support_span_density",                         1 },
+        });
+    };
+    Slic3r::Print unlimited, limited;
+    slice(unlimited, 0);
+    slice(limited, 20);
+
+    bool has_waves = false;
+    for (const Layer *layer : limited.objects().front()->layers())
+        has_waves |= !layer->wave_overhang_covered_polygons.empty();
+    REQUIRE(has_waves);
+    REQUIRE(support_points(limited).size() > support_points(unlimited).size());
 }

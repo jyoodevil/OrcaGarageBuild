@@ -2087,12 +2087,15 @@ void Ooze_Reprime_Test_Dlg::update_controls()
 
     const bool          hover = m_rbStop->GetSelection() == int(OozeStopKind::Hover);
     const OozeCalibTest test  = OozeCalibTest(m_rbTest->GetSelection());
-    m_tiCool->Enable(!hover);
+    // Hovering over the part neither cools nor purges, so those rows go rather than gray out.
+    if (wxSizer *cool_row = m_tiCool->GetContainingSizer())
+        cool_row->ShowItems(!hover);
+    if (wxSizer *purge_row = m_cbPurge->GetContainingSizer())
+        purge_row->ShowItems(!hover);
     // Only the selected test's settings, so the dialog stays short enough for one screen.
     GetSizer()->Show(m_ladder_sizer, test == OozeCalibTest::Ladder, true);
     GetSizer()->Show(m_check_sizer, test == OozeCalibTest::Check, true);
     GetSizer()->Show(m_boost_sizer, test == OozeCalibTest::Boost, true);
-    m_cbPurge->Enable(!hover);
     Layout();
     GetSizer()->SetSizeHints(this);
 }

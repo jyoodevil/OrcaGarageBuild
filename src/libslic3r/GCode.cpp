@@ -10184,9 +10184,11 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
                         Vec2d dest2d = this->point_to_gcode(line.b.to_point());
                         coordf_t z_diff = unscale_(line.b.z());
 
+                        // Orca: scale by the line's mean height, not its end's, so a ramp down does not cut the
+                        // flow to the bottom's at its start and leave a blob of the pressure built up before it.
                         double extrusion_ratio = 1;
                         if (path.role() != erIroning) {
-                            extrusion_ratio = (path.height + z_diff) / path.height;
+                            extrusion_ratio = (path.height + 0.5 * (unscale_(line.a.z()) + z_diff)) / path.height;
                         }
 
                         double e = dE * extrusion_ratio;
@@ -10402,9 +10404,10 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
                 Vec2d    dest2d = p.head<2>();
                 coordf_t z_diff = unscale_(processed_point.p.z());
 
+                // Orca: scale by the line's mean height, as above.
                 double extrusion_ratio = 1;
                 if (path.role() != erIroning) {
-                    extrusion_ratio = (path.height + z_diff) / path.height;
+                    extrusion_ratio = (path.height + 0.5 * (unscale_(pre_processed_point.p.z()) + z_diff)) / path.height;
                 }
 
                 double e = dE * extrusion_ratio;

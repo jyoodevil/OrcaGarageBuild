@@ -3204,6 +3204,10 @@ void TabPrint::build()
         optgroup->append_single_option_line("support_object_first_layer_gap", "support_settings_advanced#supportobject-first-layer-gap");
         optgroup->append_single_option_line("bridge_no_support", "support_settings_advanced#dont-support-bridges");
         optgroup->append_single_option_line("max_bridge_length", "support_settings_advanced#max-bridge-length");
+        optgroup->append_single_option_line("support_wave_max_reach", "support_settings_advanced");
+        optgroup->append_single_option_line("support_span_density", "support_settings_advanced");
+        optgroup->append_single_option_line("support_bridge_top_z_distance", "support_settings_advanced");
+        optgroup->append_single_option_line("support_wave_top_z_distance", "support_settings_advanced");
         optgroup->append_single_option_line("independent_support_layer_height", "support_settings_advanced#independent-support-layer-height");
 
         optgroup = page->new_optgroup(L("Tree supports"), L"param_support_tree");

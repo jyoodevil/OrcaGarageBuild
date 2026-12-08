@@ -9,6 +9,7 @@
 #include "libslic3r.h"
 #include <Eigen/Core>
 #include <cfloat>
+#include <algorithm>
 #include <cmath>
 #include <initializer_list>
 #include <math.h>
@@ -37,7 +38,53 @@ static double slope_from_normal(const Eigen::Vector3d& normal)
 	return angle_rad;
 }
 
-static bool contour_extrusion_path(LayerRegion *region, const sla::IndexedMesh &mesh, ExtrusionPath &path)
+// Orca: limit how fast a contoured line's Z may change, so the Z axis keeps up with the line at its
+// speed. Otherwise the printer brakes the line at each small Z step and leaves a dot or a dent there.
+// Points are only raised: each ends up at least as high as any other point minus the slope times
+// their distance, the lowest line that is never under the contour and changes Z no faster than
+// allowed. A closed loop wraps round, so its seam keeps one Z.
+static void limit_z_slope(Pointf3s &points, double max_slope, bool closed)
+{
+    const size_t n = points.size();
+    if (n < 2 || max_slope <= 0.)
+        return;
+    closed = closed && (points.front().head<2>() - points.back().head<2>()).norm() < EPSILON;
+    const auto step = [&points, max_slope](size_t to, size_t from) {
+        const double run = (points[to].head<2>() - points[from].head<2>()).norm();
+        points[to].z()   = std::max(points[to].z(), points[from].z() - max_slope * run);
+    };
+    const auto join_seam = [&points, closed]() {
+        if (closed)
+            points.front().z() = points.back().z() = std::max(points.front().z(), points.back().z());
+    };
+    // Twice round a loop, so every point hears from every other the short way round.
+    for (int round = 0; round < (closed ? 2 : 1); ++round) {
+        join_seam();
+        for (size_t i = 1; i < n; ++i)
+            step(i, i - 1);
+        join_seam();
+        for (size_t i = n - 1; i-- > 0;)
+            step(i, i + 1);
+    }
+}
+
+// The fastest the line may change Z: the printer's Z speed limit over the line's speed, or 0 for no limit.
+static double max_z_slope(const LayerRegion *region, ExtrusionRole role)
+{
+    const PrintRegionConfig &config = region->region().config();
+    double                   speed  = 0.;
+    switch (role) {
+    case erExternalPerimeter: speed = config.outer_wall_speed.get_at(0); break;
+    case erPerimeter: speed = config.inner_wall_speed.get_at(0); break;
+    case erTopSolidInfill: speed = config.top_surface_speed.get_at(0); break;
+    case erIroning: speed = config.ironing_speed.value; break;
+    default: break;
+    }
+    const double z_speed = region->layer()->object()->print()->config().machine_max_speed_z.get_at(0);
+    return std::isfinite(speed) && speed > 0. && std::isfinite(z_speed) && z_speed > 0. ? z_speed / speed : 0.;
+}
+
+static bool contour_extrusion_path(LayerRegion *region, const sla::IndexedMesh &mesh, ExtrusionPath &path, bool closed = false)
 {
     if (path.role() != erTopSolidInfill && path.role() != erIroning && path.role() != erExternalPerimeter && path.role() != erPerimeter) {
 		return false;
@@ -156,6 +203,8 @@ static bool contour_extrusion_path(LayerRegion *region, const sla::IndexedMesh &
 		return false;
 	}
 
+	limit_z_slope(contoured_points, max_z_slope(region, path.role()), closed);
+
 	Polyline3 polyline;
 	for (const Vec3d &point : contoured_points) {
 		polyline.append(Point3(scale_(point.x()), scale_(point.y()), scale_(point.z())));
@@ -175,8 +224,9 @@ static void contour_extrusion_multipath(LayerRegion *region, const sla::IndexedM
 
 static void contour_extrusion_loop(LayerRegion *region, const sla::IndexedMesh &mesh, ExtrusionLoop &loop) 
 {
+	// A loop of one path closes on itself, so its Z limit wraps round the seam.
 	for (ExtrusionPath &path : loop.paths) {
-		contour_extrusion_path(region, mesh, path);
+		contour_extrusion_path(region, mesh, path, loop.paths.size() == 1);
 	}
 }
 

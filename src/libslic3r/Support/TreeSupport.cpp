@@ -779,6 +779,43 @@ static bool spans_short_bridge(const ExPolygons &footprint, const ExPolygons &lo
     return false;
 }
 
+// Orca: rows of support across a bridge longer than the max bridge length, perpendicular to its lines,
+// that split the overhang into stretches no longer than spacing. zone is the bridge's overhang; angle is
+// the direction its lines run.
+static ExPolygons bridge_support_rows(const ExPolygons &zone, double angle, coordf_t spacing, coord_t band)
+{
+    Polygons zone_along = to_polygons(zone);
+    polygons_rotate(zone_along, -angle);
+    const BoundingBox box  = get_extents(zone_along);
+    const double      run  = double(box.size().x());
+    const int         rows = int(std::ceil(run / spacing)) - 1;
+    Polygons          bands;
+    for (int k = 1; k <= rows; ++k) {
+        const coord_t x = box.min.x() + coord_t(run * k / (rows + 1));
+        bands.emplace_back(BoundingBox(Point(x - band / 2, box.min.y()), Point(x + band / 2, box.max.y())).polygon());
+    }
+    Polygons kept = intersection(zone_along, bands);
+    polygons_rotate(kept, angle);
+    return union_ex(kept);
+}
+
+// Orca: rows of support under waves, every spacing out from the walls that hold them, up to the last
+// one with waves past it.
+static ExPolygons wave_support_rows(const ExPolygons &under_waves, const ExPolygons &walls, coordf_t spacing, coord_t band)
+{
+    BoundingBox box = get_extents(under_waves);
+    box.offset(coord_t(box.size().cast<double>().norm()));
+    const Polygons near_walls = ClipperUtils::clip_clipper_polygons_with_subject_bbox(walls, box);
+    ExPolygons     rows;
+    for (coordf_t reach = spacing;; reach += spacing) {
+        const Polygons outer = expand(near_walls, float(reach + band / 2));
+        if (diff_ex(under_waves, outer).empty())
+            break;
+        append(rows, intersection_ex(under_waves, diff(outer, expand(near_walls, float(reach - band / 2)))));
+    }
+    return union_ex(rows);
+}
+
 #define SUPPORT_SURFACES_OFFSET_PARAMETERS jtSquare, 0.
 void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
 {
@@ -800,6 +837,25 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
     const coordf_t extrusion_width_scaled = scale_(extrusion_width);
     const coordf_t max_bridge_length = scale_(config.max_bridge_length.value);
     const bool bridge_no_support = max_bridge_length > 0;
+    // Orca: below 100% span density, bridges past the max bridge length and waves past the max wave reach
+    // keep only rows of support, one limit apart at 1% and closer as the density rises; 0% keeps none.
+    // Their supports then move down to leave the bridge or wave gap, where those are set.
+    const coordf_t wave_max_reach = scale_(config.support_wave_max_reach.value);
+    const double   span_density   = config.support_span_density.value / 100.;
+    const coord_t  span_row_width = coord_t(std::max(scale_(2.), 4. * extrusion_width_scaled));
+    const auto     span_spacing   = [span_density, span_row_width](coordf_t limit) {
+        return std::max(limit * (1.01 - span_density), coordf_t(span_row_width));
+    };
+    // Bridges are measured from the bottom of their lines, which hang below the layer with thick bridges.
+    const double bridge_line_drop = config.thick_bridges.value ? std::max(0., nozzle_diameter - config.layer_height.value) : 0.;
+    const double top_gap          = config.support_top_z_distance.value;
+    const double bridge_gap_extra = config.support_bridge_top_z_distance.value > 0. ?
+                                        std::max(0., config.support_bridge_top_z_distance.value + bridge_line_drop - top_gap) : 0.;
+    const double wave_gap_extra   = config.support_wave_top_z_distance.value > 0. ?
+                                        std::max(0., config.support_wave_top_z_distance.value - top_gap) : 0.;
+    std::vector<ExPolygons>                bridge_span_supports(m_object->layer_count());
+    std::vector<ExPolygons>                wave_span_supports(m_object->layer_count());
+    std::vector<std::vector<OverhangType>> layer_overhang_types(m_object->layer_count());
     const bool support_critical_regions_only = config.support_critical_regions_only.value;
     bool config_remove_small_overhangs = config.support_remove_small_overhang.value;
     bool config_detect_sharp_tails = g_config_support_sharp_tails;
@@ -1324,6 +1380,27 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
             // do not break bridge as the interface will be poor, see #4318
             bool break_bridge = false;
             m_object->remove_bridges_from_contacts(lower_layer, layer, extrusion_width_scaled, &layer->loverhangs, max_bridge_length, break_bridge);
+
+            // Orca: the bridges left are longer than the max bridge length. Their overhang, walls along their
+            // free edges included, keeps rows of support at the span density and moves to the bridge gap.
+            if (span_density < 1. || bridge_gap_extra > 0.) {
+                for (const LayerRegion *layerm : layer->regions()) {
+                    const coord_t walls = coord_t((layerm->region().config().wall_loops.value + 1) * extrusion_width_scaled);
+                    for (const Surface &surface : layerm->fill_surfaces.surfaces) {
+                        if (surface.surface_type != stBottomBridge || surface.bridge_angle == -1 || layer->loverhangs.empty())
+                            continue;
+                        const ExPolygons zone = intersection_ex(layer->loverhangs, offset_ex(surface.expolygon, float(walls)));
+                        if (zone.empty())
+                            continue;
+                        layer->loverhangs = diff_ex(layer->loverhangs, zone);
+                        if (span_density >= 1.)
+                            append(bridge_span_supports[layer_nr], zone);
+                        else if (span_density > 0.)
+                            append(bridge_span_supports[layer_nr],
+                                   bridge_support_rows(zone, surface.bridge_angle, span_spacing(max_bridge_length), span_row_width));
+                    }
+                }
+            }
         }
 
         // Orca: on layers where wave overhangs generated coverage, take the covered area out of
@@ -1345,6 +1422,16 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
             }
             if (wave_support_gate) {
                 const Polygons covered = expand(layer->wave_overhang_covered_polygons, float((wave_walls + 1) * extrusion_width_scaled));
+                // Orca: waves reaching past the max wave reach keep rows of support at the span density, which
+                // move to the wave gap.
+                if (wave_max_reach > 0 && span_density > 0. && lower_layer) {
+                    const ExPolygons under_waves = intersection_ex(layer->loverhangs, covered);
+                    if (span_density >= 1.)
+                        append(wave_span_supports[layer_nr], under_waves);
+                    else if (!under_waves.empty())
+                        append(wave_span_supports[layer_nr],
+                               wave_support_rows(under_waves, lower_layer->lslices_extrudable, span_spacing(wave_max_reach), span_row_width));
+                }
                 layer->loverhangs  = opening_ex(diff_ex(layer->loverhangs, covered), float(extrusion_width_scaled));
                 layer->cantilevers = opening_ex(diff_ex(layer->cantilevers, covered), float(extrusion_width_scaled));
             }
@@ -1382,17 +1469,49 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
         // add sharp tail overhangs
         append(layer->loverhangs, sharp_tail_overhangs);
 
-        // fill overhang_types
+        // The overhang types go into overhang_types once the span supports below have joined their layers,
+        // which moves the overhangs in memory.
         for (size_t i = 0; i < layer->loverhangs.size(); i++)
-            overhang_types.emplace(&layer->loverhangs[i], i < nDetected ? OverhangType::Detected :
+            layer_overhang_types[layer_nr].push_back(i < nDetected ? OverhangType::Detected :
                 i < nEnforced ? OverhangType::Enforced : OverhangType::SharpTail);
 
+        if (nEnforced > 0) layers_with_enforcers++;
+        if (!layer->cantilevers.empty()) has_cantilever = true;
+    }
+
+    // Orca: each span support goes down from its overhang's layer by whole layers, to the one that leaves
+    // the bridge or wave gap rather than the top Z distance above it.
+    const auto place_span_supports = [this, &layer_overhang_types](std::vector<ExPolygons> &supports, double gap_extra) {
+        for (int layer_nr = 0; layer_nr < int(supports.size()); ++layer_nr) {
+            if (supports[layer_nr].empty())
+                continue;
+            int    target = layer_nr;
+            double drop   = 0.;
+            while (target > 1) {
+                const double height = m_object->get_layer(target - 1)->height;
+                if (drop + 0.5 * height > gap_extra)
+                    break;
+                drop += height;
+                --target;
+            }
+            Layer *layer = m_object->get_layer(target);
+            for (ExPolygon &support : supports[layer_nr]) {
+                layer->loverhangs.emplace_back(std::move(support));
+                layer_overhang_types[target].push_back(OverhangType::Detected);
+            }
+        }
+    };
+    place_span_supports(bridge_span_supports, bridge_gap_extra);
+    place_span_supports(wave_span_supports, wave_gap_extra);
+
+    for (int layer_nr = 0; layer_nr < m_object->layer_count(); layer_nr++) {
+        Layer *layer = m_object->get_layer(layer_nr);
+        for (size_t i = 0; i < layer->loverhangs.size(); i++)
+            overhang_types.emplace(&layer->loverhangs[i], layer_overhang_types[layer_nr][i]);
         if (!layer->loverhangs.empty()) {
             layers_with_overhangs++;
             m_highest_overhang_layer = std::max(m_highest_overhang_layer, size_t(layer_nr));
         }
-        if (nEnforced > 0) layers_with_enforcers++;
-        if (!layer->cantilevers.empty()) has_cantilever = true;
     }
 
     BOOST_LOG_TRIVIAL(info) << "Tree support overhang detection done. " << layers_with_overhangs << " layers with overhangs. nEnforced=" << layers_with_enforcers;
