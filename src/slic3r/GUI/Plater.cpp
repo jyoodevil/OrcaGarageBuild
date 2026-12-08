@@ -45,6 +45,7 @@
 #include "libslic3r/calib.hpp"
 #include "libslic3r/GCode/OozeStop.hpp"
 #include "libslic3r/GCode/OozeTower.hpp"
+#include "libslic3r/SpanCalib.hpp"
 #include "libslic3r/ReportedNozzle.hpp"
 #include <iterator>
 #include "libslic3r/Format/OBJ.hpp"
@@ -17876,6 +17877,97 @@ bool Plater::calib_ooze(const OozeCalibParams& params, wxString& error)
                                       "notes at each restart. Pick the boost that fills the start of the line at the back of "
                                       "the cylinder without a blob."),
                                    layout->stops, minutes);
+        break;
+    }
+    get_notification_manager()->push_notification(how_to_read.utf8_string());
+    return true;
+}
+
+// OrcaGarageBuild: bridges between pillars and waves out from one, named by their span or reach, to set
+// the span supports of tree support (see libslic3r/SpanCalib.hpp). The gap tests give each piece its own
+// support gap and a limit of half its length, so a single row of support holds its middle.
+bool Plater::calib_span(const SpanCalibParams& params, wxString& error)
+{
+    auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
+
+    const BoundingBoxf bed = build_volume().bounding_volume2d();
+    std::string        pieces_error;
+    std::optional<std::vector<SpanCalibPiece>> pieces = span_calib_pieces(params, bed.min, bed.max, &pieces_error);
+    if (!pieces) {
+        error = from_u8(pieces_error);
+        return false;
+    }
+
+    new_project(false, false, _L("Bridge and wave supports"));
+    wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
+
+    const bool          gap_test     = params.test != SpanCalibTest::Reach;
+    const double        layer_height = print_config->opt_float("layer_height");
+    PartPlate          *plate        = get_partplate_list().get_plate(0);
+    const Vec3d         origin       = plate ? plate->get_origin() : Vec3d::Zero();
+    std::vector<size_t> object_idxs;
+    for (SpanCalibPiece &piece : *pieces) {
+        // Built in place on the bed, as calib_ooze() does, so the plate never marks it as outside.
+        piece.mesh.translate(origin.cast<float>());
+        sidebar().obj_list()->load_mesh_object(piece.mesh, from_u8(piece.name), false);
+        const size_t obj_idx = model().objects.size() - 1;
+        ModelObject *obj     = model().objects[obj_idx];
+        obj->name            = piece.name;
+
+        auto &cfg = obj->config;
+        // A bridge between two pillars bridges; waves reach out from one.
+        cfg.set_key_value("wave_overhangs_instead_of_bridges", new ConfigOptionBool(false));
+        if (piece.waves)
+            cfg.set_key_value("wave_overhangs", new ConfigOptionBool(true));
+        cfg.set_key_value("enable_support", new ConfigOptionBool(gap_test));
+        if (gap_test) {
+            cfg.set_key_value("support_type", new ConfigOptionEnum<SupportType>(stTreeAuto));
+            cfg.set_key_value("support_critical_regions_only", new ConfigOptionBool(false));
+            cfg.set_key_value("support_span_density", new ConfigOptionPercent(1));
+            // The piece's own gap is measured past the top Z distance, so keep that at one layer.
+            cfg.set_key_value("support_top_z_distance", new ConfigOptionFloat(layer_height));
+            if (piece.waves) {
+                cfg.set_key_value("support_remaining_areas_after_wave_overhangs", new ConfigOptionBool(true));
+                cfg.set_key_value("support_wave_max_reach", new ConfigOptionFloat(0.5 * piece.length));
+                cfg.set_key_value("support_wave_top_z_distance", new ConfigOptionFloat(piece.gap));
+            } else {
+                cfg.set_key_value("max_bridge_length", new ConfigOptionFloat(0.5 * piece.length));
+                cfg.set_key_value("support_bridge_top_z_distance", new ConfigOptionFloat(piece.gap));
+            }
+        }
+
+        get_partplate_list().notify_instance_update(int(obj_idx), 0);
+        object_idxs.emplace_back(obj_idx);
+    }
+    changed_objects(object_idxs);
+    p->background_process.fff_print()->set_calib_params(Calib_Params());
+
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->update_dirty();
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->reload_config();
+
+    wxString how_to_read;
+    switch (params.test) {
+    case SpanCalibTest::Reach:
+        how_to_read = _L("Bridge and wave reach: bridges first from the front, then waves, each longer than the one before; the "
+                         "object list names each piece's length. Look underneath: pick the longest bridge whose lines sag no more "
+                         "than you accept and the longest waves that stay flat, then set Max bridge length and Max wave reach in "
+                         "the support settings to them.");
+        break;
+    case SpanCalibTest::BridgeGap:
+        // TRN: %1% is the number of bridges.
+        how_to_read = format_wxstr(_L("Bridge support gap: %1% bridges, each with a row of support in the middle. The gaps rise from "
+                                      "the front, and each bridge has one more bump on top than the one before. Pick the smallest gap "
+                                      "whose support comes off cleanly with the bridge still flat over it, and set Bridge top Z "
+                                      "distance in the support settings to it."),
+                                   pieces->size());
+        break;
+    case SpanCalibTest::WaveGap:
+        // TRN: %1% is the number of wave pieces.
+        how_to_read = format_wxstr(_L("Wave support gap: %1% wave pieces, each with a row of support halfway out. The gaps rise from "
+                                      "the front, and each piece has one more bump on top than the one before. Pick the smallest gap "
+                                      "whose support comes off cleanly with the waves still flat over it, and set Wave top Z distance "
+                                      "in the support settings to it."),
+                                   pieces->size());
         break;
     }
     get_notification_manager()->push_notification(how_to_read.utf8_string());

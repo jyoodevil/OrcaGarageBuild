@@ -3638,6 +3638,11 @@ void MainFrame::init_menubar_as_editor()
         [this](wxCommandEvent&) { run_calibration(CalibKind::OozeReprime); }, "", nullptr,
         [this]() {return m_plater->is_view3D_shown();; }, this);
 
+    // OrcaGarageBuild: bridge and wave reach and support gaps
+    append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("Bridge and wave supports"), _L("Bridge and wave support calibration"),
+        [this](wxCommandEvent&) { run_calibration(CalibKind::SpanSupport); }, "", nullptr,
+        [this]() {return m_plater->is_view3D_shown();; }, this);
+
     // Cornering
     append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("Cornering"), _L("Cornering calibration"),
         [this](wxCommandEvent&) { run_calibration(CalibKind::Cornering); }, "", nullptr,
@@ -3747,6 +3752,11 @@ void MainFrame::init_menubar_as_editor()
     // OrcaGarageBuild: ooze ladder and reprime check
     append_menu_item(calib_menu, wxID_ANY, _L("Ooze and reprime"), _L("Ooze and reprime calibration"),
         [this](wxCommandEvent&) { run_calibration(CalibKind::OozeReprime); }, "", nullptr,
+        [this]() {return m_plater->is_view3D_shown();; }, this);
+
+    // OrcaGarageBuild: bridge and wave reach and support gaps
+    append_menu_item(calib_menu, wxID_ANY, _L("Bridge and wave supports"), _L("Bridge and wave support calibration"),
+        [this](wxCommandEvent&) { run_calibration(CalibKind::SpanSupport); }, "", nullptr,
         [this]() {return m_plater->is_view3D_shown();; }, this);
 
     // Cornering
@@ -4678,6 +4688,12 @@ void MainFrame::run_calibration(CalibKind calib_kind)
         if (!m_ooze_calib_dlg)
             m_ooze_calib_dlg = new Ooze_Reprime_Test_Dlg((wxWindow*) this, wxID_ANY, m_plater);
         m_ooze_calib_dlg->ShowModal();
+        break;
+    }
+    case CalibKind::SpanSupport: {
+        if (!m_span_calib_dlg)
+            m_span_calib_dlg = new Span_Calib_Dlg((wxWindow*) this, wxID_ANY, m_plater);
+        m_span_calib_dlg->ShowModal();
         break;
     }
     case CalibKind::Cornering: {

@@ -141,7 +141,8 @@ enum class CalibKind : int
     InputShapingFreq, 
     InputShapingDamp,
     VFA,
-    OozeReprime // OrcaGarageBuild
+    OozeReprime, // OrcaGarageBuild
+    SpanSupport // OrcaGarageBuild
 };
 
 class MainFrame : public DPIFrame
@@ -497,6 +498,7 @@ public:
     VFA_Test_Dlg* m_vfa_test_dlg { nullptr };
     Retraction_Test_Dlg* m_retraction_calib_dlg{ nullptr };
     Ooze_Reprime_Test_Dlg* m_ooze_calib_dlg{ nullptr };
+    Span_Calib_Dlg* m_span_calib_dlg{ nullptr };
     Input_Shaping_Freq_Test_Dlg* m_IS_freq_calib_dlg{ nullptr };
     Input_Shaping_Damp_Test_Dlg* m_IS_damp_calib_dlg{ nullptr };
     Cornering_Test_Dlg* m_cornering_calib_dlg{ nullptr };

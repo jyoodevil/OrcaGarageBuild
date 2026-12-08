@@ -2175,4 +2175,167 @@ void Ooze_Reprime_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect)
 }
 
 
+// Span_Calib_Dlg (OrcaGarageBuild)
+//
+
+Span_Calib_Dlg::Span_Calib_Dlg(wxWindow* parent, wxWindowID id, Plater* plater)
+    : DPIDialog(parent, id, _L("Bridge and wave supports"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater)
+{
+    SetBackgroundColour(*wxWHITE); // make sure background color set for dialog
+    SetForegroundColour(wxColour("#363636"));
+    SetFont(Label::Body_14);
+
+    wxBoxSizer* v_sizer = new wxBoxSizer(wxVERTICAL);
+
+    auto test_box = new wxStaticBoxSizer(new LabeledStaticBox(this, _L("Test")), wxHORIZONTAL);
+    // Same order as SpanCalibTest.
+    m_rbTest = new RadioGroup(this, {_L("Reach"), _L("Bridge support gap"), _L("Wave support gap")}, wxHORIZONTAL);
+    test_box->Add(m_rbTest, 0, wxALL | wxEXPAND, FromDIP(4));
+    v_sizer->Add(test_box, 0, wxTOP | wxRIGHT | wxLEFT | wxEXPAND, FromDIP(10));
+
+    const wxString spans_str     = _L("Bridge spans: ");
+    const wxString reaches_str   = _L("Wave reaches: ");
+    const wxString span_str      = _L("Bridge span: ");
+    const wxString reach_str     = _L("Wave reach: ");
+    const wxString gaps_str      = _L("Gaps: ");
+    const wxString width_str     = _L("Width: ");
+    const wxString clearance_str = _L("Height under the spans: ");
+    const wxString thickness_str = _L("Thickness: ");
+    const int      text_max      = GetTextMax(this, {spans_str, reaches_str, span_str, reach_str, gaps_str, width_str, clearance_str,
+                                                     thickness_str});
+    const wxSize   st_size(text_max, -1);
+    const wxSize   ti_size = FromDIP(wxSize(160, -1));
+
+    wxTextValidator number_validator(wxFILTER_NUMERIC);
+    wxTextValidator list_validator(wxFILTER_INCLUDE_CHAR_LIST);
+    list_validator.SetCharIncludes(wxString("0123456789.,; "));
+
+    const auto add_row = [&](wxSizer* sizer, const wxString& label, const wxString& value, const wxTextValidator& validator) {
+        auto row  = new wxBoxSizer(wxHORIZONTAL);
+        auto text = new wxStaticText(this, wxID_ANY, label, wxDefaultPosition, st_size, wxALIGN_LEFT);
+        auto ti   = new TextInput(this, value, _L("mm"), "", wxDefaultPosition, ti_size);
+        ti->GetTextCtrl()->SetValidator(validator);
+        row->Add(text, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
+        row->Add(ti, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
+        sizer->Add(row, 0, wxLEFT, FromDIP(3));
+        return ti;
+    };
+    const auto list_of = [](const std::vector<double>& values) {
+        wxString list;
+        for (double v : values)
+            list += (list.empty() ? "" : ", ") + wxString::FromDouble(v);
+        return list;
+    };
+
+    m_reach_sizer   = new wxStaticBoxSizer(new LabeledStaticBox(this, _L("Reach")), wxVERTICAL);
+    m_tiBridgeSpans = add_row(m_reach_sizer, spans_str, list_of(m_params.bridge_spans), list_validator);
+    m_tiBridgeSpans->SetToolTip(_L("Comma-separated list of spans, one bridge between two pillars each."));
+    m_tiWaveReaches = add_row(m_reach_sizer, reaches_str, list_of(m_params.wave_reaches), list_validator);
+    m_tiWaveReaches->SetToolTip(_L("Comma-separated list of reaches, one shelf of waves out from a pillar each."));
+    v_sizer->Add(m_reach_sizer, 0, wxTOP | wxRIGHT | wxLEFT | wxEXPAND, FromDIP(10));
+
+    m_bridge_gap_sizer = new wxStaticBoxSizer(new LabeledStaticBox(this, _L("Bridge support gap")), wxVERTICAL);
+    m_tiGapSpan        = add_row(m_bridge_gap_sizer, span_str, wxString::FromDouble(m_params.gap_span), number_validator);
+    m_tiGapSpan->SetToolTip(_L("Span of every bridge, longer than your max bridge length, so the bridge needs the support."));
+    m_tiBridgeGaps = add_row(m_bridge_gap_sizer, gaps_str, list_of(m_params.gaps), list_validator);
+    m_tiBridgeGaps->SetToolTip(_L("Comma-separated list of gaps between the support and the bottom of the bridge lines, one bridge "
+                                  "each. They print in whole layers past the top Z distance."));
+    v_sizer->Add(m_bridge_gap_sizer, 0, wxTOP | wxRIGHT | wxLEFT | wxEXPAND, FromDIP(10));
+
+    m_wave_gap_sizer = new wxStaticBoxSizer(new LabeledStaticBox(this, _L("Wave support gap")), wxVERTICAL);
+    m_tiGapReach     = add_row(m_wave_gap_sizer, reach_str, wxString::FromDouble(m_params.gap_reach), number_validator);
+    m_tiGapReach->SetToolTip(_L("Reach of every shelf of waves, longer than your max wave reach, so the waves need the support."));
+    m_tiWaveGaps = add_row(m_wave_gap_sizer, gaps_str, list_of(m_params.gaps), list_validator);
+    m_tiWaveGaps->SetToolTip(_L("Comma-separated list of gaps between the support and the waves, one shelf each. They print in whole "
+                                "layers past the top Z distance."));
+    v_sizer->Add(m_wave_gap_sizer, 0, wxTOP | wxRIGHT | wxLEFT | wxEXPAND, FromDIP(10));
+
+    auto piece_sizer = new wxStaticBoxSizer(new LabeledStaticBox(this, _L("Pieces")), wxVERTICAL);
+    m_tiWidth        = add_row(piece_sizer, width_str, wxString::FromDouble(m_params.width), number_validator);
+    m_tiClearance    = add_row(piece_sizer, clearance_str, wxString::FromDouble(m_params.clearance), number_validator);
+    m_tiThickness    = add_row(piece_sizer, thickness_str, wxString::FromDouble(m_params.thickness), number_validator);
+    v_sizer->Add(piece_sizer, 0, wxTOP | wxRIGHT | wxLEFT | wxEXPAND, FromDIP(10));
+
+    auto help = new wxStaticText(this, wxID_ANY,
+        _L("The pieces print with your print settings, so print the reach test with the bridge and wave settings you will use. "
+           "Its results go into Max bridge length and Max wave reach, and the gap tests' into Bridge top Z distance and Wave top Z "
+           "distance, all in the support settings. Span support density then sets how many rows of support go under spans past "
+           "those limits."));
+    help->Wrap(FromDIP(440));
+    v_sizer->Add(help, 0, wxALL, FromDIP(10));
+
+    auto dlg_btns = new DialogButtons(this, {"OK"});
+    v_sizer->Add(dlg_btns, 0, wxEXPAND);
+    dlg_btns->GetOK()->Bind(wxEVT_BUTTON, &Span_Calib_Dlg::on_start, this);
+
+    m_rbTest->SetSelection(int(m_params.test));
+    m_rbTest->Bind(wxEVT_COMMAND_RADIOBOX_SELECTED, [this](wxCommandEvent& e) { update_controls(); e.Skip(); });
+
+    wxGetApp().UpdateDlgDarkUI(this);
+    SetSizerAndFit(v_sizer);
+    update_controls();
+}
+
+void Span_Calib_Dlg::update_controls()
+{
+    const SpanCalibTest test = SpanCalibTest(m_rbTest->GetSelection());
+    GetSizer()->Show(m_reach_sizer, test == SpanCalibTest::Reach, true);
+    GetSizer()->Show(m_bridge_gap_sizer, test == SpanCalibTest::BridgeGap, true);
+    GetSizer()->Show(m_wave_gap_sizer, test == SpanCalibTest::WaveGap, true);
+    Layout();
+    GetSizer()->SetSizeHints(this);
+}
+
+void Span_Calib_Dlg::on_start(wxCommandEvent& event)
+{
+    const auto read = [](TextInput* ti, double& out) {
+        const wxString value = ti->GetTextCtrl()->GetValue();
+        return value.ToCDouble(&out) || value.ToDouble(&out);
+    };
+    const auto read_list = [](TextInput* ti, std::vector<double>& out) {
+        out.clear();
+        wxStringTokenizer tokens(ti->GetTextCtrl()->GetValue(), ",; ");
+        while (tokens.HasMoreTokens()) {
+            const wxString token = tokens.GetNextToken();
+            double         value = 0.;
+            if (token.empty())
+                continue;
+            if (!token.ToCDouble(&value))
+                return false;
+            out.push_back(value);
+        }
+        return true;
+    };
+
+    SpanCalibParams params = m_params;
+    params.test            = SpanCalibTest(m_rbTest->GetSelection());
+    bool ok = read(m_tiWidth, params.width) && read(m_tiClearance, params.clearance) && read(m_tiThickness, params.thickness);
+    switch (params.test) {
+    case SpanCalibTest::Reach: ok = ok && read_list(m_tiBridgeSpans, params.bridge_spans) && read_list(m_tiWaveReaches, params.wave_reaches); break;
+    case SpanCalibTest::BridgeGap: ok = ok && read(m_tiGapSpan, params.gap_span) && read_list(m_tiBridgeGaps, params.gaps); break;
+    case SpanCalibTest::WaveGap: ok = ok && read(m_tiGapReach, params.gap_reach) && read_list(m_tiWaveGaps, params.gaps); break;
+    }
+    if (!ok) {
+        MessageDialog msg_dlg(this, _L("Please enter a number in every field, and separate the lists with commas."), wxEmptyString,
+                              wxICON_WARNING | wxOK);
+        msg_dlg.ShowModal();
+        return;
+    }
+
+    wxString error;
+    if (!m_plater->calib_span(params, error)) {
+        MessageDialog msg_dlg(this, error, wxEmptyString, wxICON_WARNING | wxOK);
+        msg_dlg.ShowModal();
+        return;
+    }
+    m_params = params;
+    EndModal(wxID_OK);
+}
+
+void Span_Calib_Dlg::on_dpi_changed(const wxRect& suggested_rect)
+{
+    this->Refresh();
+    Fit();
+}
+
 }} // namespace Slic3r::GUI

@@ -72,6 +72,7 @@ enum class BuildVolume_Type : char;
 class Model;
 class ModelObject;
 struct OozeCalibParams;
+struct SpanCalibParams;
 class ModelInstance;
 class Print;
 class SLAPrint;
@@ -410,6 +411,8 @@ public:
     void calib_retraction(const Calib_Params& params);
     // OrcaGarageBuild: lays out the ooze ladder or reprime check; false with a message when it can't.
     bool calib_ooze(const OozeCalibParams& params, wxString& error);
+    // OrcaGarageBuild: lays out the bridge and wave reach or support gap test; false with a message when it can't.
+    bool calib_span(const SpanCalibParams& params, wxString& error);
     void calib_VFA(const Calib_Params& params);
     void calib_input_shaping_freq(const Calib_Params& params);
     void calib_input_shaping_damp(const Calib_Params& params);

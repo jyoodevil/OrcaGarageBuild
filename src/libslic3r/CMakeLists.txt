@@ -267,6 +267,8 @@ set(lisbslic3r_sources
     GCode/OozeTower.hpp
     ReportedNozzle.cpp
     ReportedNozzle.hpp
+    SpanCalib.cpp
+    SpanCalib.hpp
     GCode/CoolingBuffer.hpp
     GCode/TimelapsePosPicker.cpp
     GCode/TimelapsePosPicker.hpp

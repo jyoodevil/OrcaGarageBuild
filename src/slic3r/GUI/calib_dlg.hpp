@@ -20,6 +20,7 @@
 #include <wx/sizer.h>
 #include "libslic3r/calib.hpp"
 #include "libslic3r/GCode/OozeStop.hpp"
+#include "libslic3r/SpanCalib.hpp"
 
 namespace Slic3r { namespace GUI {
 
@@ -256,5 +257,34 @@ protected:
     ComboBox* m_rbPattern;
     Plater* m_plater;
 };
+// OrcaGarageBuild: bridge and wave reach, and the support gaps under them (see libslic3r/SpanCalib.hpp).
+class Span_Calib_Dlg : public DPIDialog
+{
+public:
+    Span_Calib_Dlg(wxWindow* parent, wxWindowID id, Plater* plater);
+    void on_dpi_changed(const wxRect& suggested_rect) override;
+
+protected:
+    void on_start(wxCommandEvent& event);
+    void update_controls();
+
+    Plater*           m_plater;
+    SpanCalibParams   m_params;
+    RadioGroup*       m_rbTest;
+    TextInput*        m_tiBridgeSpans;
+    TextInput*        m_tiWaveReaches;
+    TextInput*        m_tiGapSpan;
+    TextInput*        m_tiBridgeGaps;
+    TextInput*        m_tiGapReach;
+    TextInput*        m_tiWaveGaps;
+    TextInput*        m_tiWidth;
+    TextInput*        m_tiClearance;
+    TextInput*        m_tiThickness;
+    // Only the selected test's box is shown.
+    wxStaticBoxSizer* m_reach_sizer;
+    wxStaticBoxSizer* m_bridge_gap_sizer;
+    wxStaticBoxSizer* m_wave_gap_sizer;
+};
+
 }} // namespace Slic3r::GUI
 #endif

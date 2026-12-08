@@ -233,6 +233,17 @@ When wave overhangs are on, generate supports only for overhang areas that *were
 - **Tuning:** turn on for conservative prints where wave coverage might miss edge cases; you get supports only where the wave algorithm gave up.
 - **Supporting only long bridges:** turn off *Support critical regions only* and set *Max bridge length*. Simple bridges stay bridges rather than waves, and tree support supports those whose lines run longer than the limit. A bridge's length is measured along its lines, so a long slot bridged across its width counts as the width. With *Remove small overhangs* on, the top of a hole or slot, which closes in steps over a few layers too narrow for waves, counts as a bridge across the hole when both of its sides are held by the layer below.
 
+#### Span supports
+
+An overhang held by two walls is bridged and one held by one wall gets waves; *Use wave overhangs instead of bridges* puts waves on the two-wall ones too, and turning wave overhangs off prints the one-wall ones as plain overhangs. Four tree support settings (Support > Advanced) decide how much support those spans get. All default to the earlier behaviour.
+
+- **Max wave reach** (`support_wave_max_reach`, mm, default 0): how far waves reach from the wall that holds them before they need support. 0 never supports waves.
+- **Span support density** (`support_span_density`, %, default 100): for bridges past *Max bridge length* and waves past *Max wave reach*, how many rows of support go under them. A bridge's rows run across its lines at even steps, as many as keep each stretch within the spacing; waves' rows follow the walls at each step out from them, up to the last with waves past it. The spacing is the limit times (1.01 − density): one limit at 1%, about half at 50%. 100% supports the whole area as before, and 0% none of it.
+- **Bridge top Z distance** (`support_bridge_top_z_distance`, mm, default 0): the gap under bridge supports, measured from the bottom of the bridge lines. Thick bridges hang their lines a nozzle diameter below the top of their layer, so without this they print into a gap of one layer. Bridges sag into their support.
+- **Wave top Z distance** (`support_wave_top_z_distance`, mm, default 0): the gap under wave supports. Waves curl up away from their support, so they can take a different gap from bridges.
+
+The gaps move the supports down from *Top Z distance* by whole layers; 0, or a gap below *Top Z distance*, uses *Top Z distance*. Calibration > Bridge and wave supports prints the pieces that find all four: bridges and wave shelves of rising length for the two limits, and spans with a row of support at each gap for the two gaps.
+
 ### Debug
 
 #### `wave_overhang_debug_gcode`
