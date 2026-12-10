@@ -153,7 +153,7 @@ How ring-to-ring step varies across the wave.
 
 #### `wave_overhang_seam_mode`
 
-Direction pattern across successive rings. With the `smart` pattern it decides only where both ends of a line are about as well held, as across a straight shelf; elsewhere Smart starts each line from its better-held end. Starting every line from the same end there puts all the starts on one side, and the uneven pull twists the shelf as it cools.
+Direction pattern across successive rings. With the `smart` pattern it decides only where both ends of a line are as close to what holds them to within half a line width, as across a straight shelf; elsewhere Smart starts each line from its better-held end. Starting every line from the same end there puts all the starts on one side, and the uneven pull twists the shelf as it cools.
 
 - **Type:** enum (`alternating` | `aligned` | `random`) · **Default:** `alternating`
 

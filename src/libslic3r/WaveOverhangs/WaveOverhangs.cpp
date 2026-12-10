@@ -571,6 +571,20 @@ void append_wave_fronts(ExtrusionPaths &overhang_region,
         return best_score;
     };
 
+    // How far a point is from the nearest of the paths so far.
+    auto distance_to_support = [](const Point &point, const ExtrusionPaths &support_paths) {
+        double nearest = std::numeric_limits<double>::max();
+        for (const ExtrusionPath &path : support_paths) {
+            const Polyline support = path.polyline.to_polyline();
+            if (support.points.size() < 2)
+                continue;
+            const std::pair<int, Point> foot = foot_pt(support.points, point);
+            if (foot.first >= 0)
+                nearest = std::min(nearest, (point - foot.second).cast<double>().norm());
+        }
+        return nearest;
+    };
+
     ExtrusionPaths support_paths = overhang_region;
     const coord_t support_reach = std::max<coord_t>(wave_flow.scaled_width(), connector_limit);
     const coord_t prefix_length = std::max<coord_t>(wave_flow.scaled_width(), connector_limit / 2);
@@ -586,10 +600,13 @@ void append_wave_fronts(ExtrusionPaths &overhang_region,
         reversed.reverse();
         const double forward_score = support_score(front, support_paths, support_reach, prefix_length);
         const double reverse_score = support_score(reversed, support_paths, support_reach, prefix_length);
-        // Orca: where both ends are about as well held, as across a straight shelf, follow the seam mode.
-        // Starting every line from the same end puts every start on one side and every end on the other,
-        // and the uneven pull twists the waves as they cool.
-        const bool tie = std::abs(forward_score - reverse_score) <= 0.05 * std::max(std::abs(forward_score), std::abs(reverse_score));
+        // Orca: where both ends are as close to what holds them, to within half a line, as across a straight
+        // shelf, follow the seam mode. Starting every line from the same end puts every start on one side
+        // and every end on the other, and the uneven pull twists the waves as they cool. The scores above
+        // can't tell: a sample landing at the end of a path instead of along it (a perimeter's seam, say)
+        // tips them.
+        const bool tie = std::abs(distance_to_support(front.first_point(), support_paths) -
+                                  distance_to_support(front.last_point(), support_paths)) <= 0.5 * wave_flow.scaled_width();
         if (tie && previous && seam_mode != SeamMode::Random) {
             // Alternating starts where the line before ended, Aligned where it started.
             const Point &after = seam_mode == SeamMode::Alternating ? previous->second : previous->first;
