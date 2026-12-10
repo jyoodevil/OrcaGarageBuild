@@ -237,7 +237,8 @@ Points sample_grid_pattern(const ExPolygons &expolygons, coord_t spacing, const 
 Points sample_grid_pattern(const Polygons &polygons, coord_t spacing, const BoundingBox &global_bounding_box);
 
 // Line layout that puts the outermost of a set of parallel lines on both ends of [lo, hi], packing the
-// lines closer than `spacing` rather than further apart. False when the width does not allow it.
+// lines up to 15% closer than `spacing`, or where that is not enough (areas a few lines wide) spreading
+// them up to 20% further apart. False when the width allows neither.
 bool fit_lines_to_width(coord_t lo, coord_t hi, coord_t spacing, coord_t &x0, coord_t &fitted_spacing, size_t &n_lines);
 
 } // namespace Slic3r

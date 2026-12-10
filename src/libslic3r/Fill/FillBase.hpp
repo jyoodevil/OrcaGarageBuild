@@ -77,8 +77,8 @@ struct FillParams
     bool        dont_adjust 	{ true };
 
     // Orca: with dont_adjust, still put the outermost lines on both edges of the area by packing the
-    // lines slightly closer, never further apart. Used for bridges, whose strands would otherwise
-    // leave the left-over width as a gap along the walls.
+    // lines slightly closer (only areas a few lines wide may spread them a little instead). Used for
+    // bridges, whose strands would otherwise leave the left-over width as a gap along the walls.
     bool        fill_to_width   { false };
 
     // Monotonic infill - strictly left to right for better surface quality of top infills.

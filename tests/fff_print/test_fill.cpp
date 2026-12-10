@@ -2437,7 +2437,8 @@ TEST_CASE("Bridge lines are fitted from wall to wall", "[Fill][BridgeFill]")
         CHECK(last > scale_(7.2 - 0.03));
     }
     SECTION("a width just over one spacing spreads two lines a little rather than packing three") {
-        REQUIRE(fit_lines_to_width(0, coord_t(s * 1.05), s, x0, spacing, lines));
+        // 1.1 spacings between the lines, plus the 0.01 mm margin at each end.
+        REQUIRE(fit_lines_to_width(0, coord_t(s * 1.1) + scale_(0.02), s, x0, spacing, lines));
         CHECK(lines == 2);
         CHECK(spacing > s);
         CHECK(spacing <= s * 1.2);
