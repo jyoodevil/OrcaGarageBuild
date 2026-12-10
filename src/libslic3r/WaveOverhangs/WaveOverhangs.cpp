@@ -12,8 +12,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 
@@ -453,7 +455,8 @@ void append_wave_fronts(ExtrusionPaths &overhang_region,
                         const Polylines &fronts,
                         const Flow      &wave_flow,
                         coord_t          connector_limit,
-                        WaveOverhangPattern wave_pattern)
+                        WaveOverhangPattern wave_pattern,
+                        SeamMode         seam_mode)
 {
     if (fronts.empty())
         return;
@@ -572,6 +575,8 @@ void append_wave_fronts(ExtrusionPaths &overhang_region,
     const coord_t support_reach = std::max<coord_t>(wave_flow.scaled_width(), connector_limit);
     const coord_t prefix_length = std::max<coord_t>(wave_flow.scaled_width(), connector_limit / 2);
 
+    // Ends of the line before, for the seam mode.
+    std::optional<std::pair<Point, Point>> previous;
     for (const Polyline &source_front : fronts) {
         Polyline front = source_front;
         if (front.points.size() < 2)
@@ -581,9 +586,24 @@ void append_wave_fronts(ExtrusionPaths &overhang_region,
         reversed.reverse();
         const double forward_score = support_score(front, support_paths, support_reach, prefix_length);
         const double reverse_score = support_score(reversed, support_paths, support_reach, prefix_length);
-        if (reverse_score > forward_score)
+        // Orca: where both ends are about as well held, as across a straight shelf, follow the seam mode.
+        // Starting every line from the same end puts every start on one side and every end on the other,
+        // and the uneven pull twists the waves as they cool.
+        const bool tie = std::abs(forward_score - reverse_score) <= 0.05 * std::max(std::abs(forward_score), std::abs(reverse_score));
+        if (tie && previous && seam_mode != SeamMode::Random) {
+            // Alternating starts where the line before ended, Aligned where it started.
+            const Point &after = seam_mode == SeamMode::Alternating ? previous->second : previous->first;
+            if ((front.last_point() - after).cast<double>().squaredNorm() < (front.first_point() - after).cast<double>().squaredNorm())
+                front.reverse();
+        } else if (tie && seam_mode == SeamMode::Random) {
+            // Seeded by the line's own position, so a slice comes out the same every time.
+            const Point &p = front.first_point();
+            if (((uint64_t(p.x()) * 73856093u) ^ (uint64_t(p.y()) * 19349663u)) >> 7 & 1)
+                front.reverse();
+        } else if (reverse_score > forward_score)
             front.reverse();
 
+        previous = std::make_pair(front.first_point(), front.last_point());
         overhang_region.push_back(make_wave_path(front, wave_flow));
         support_paths.push_back(make_wave_path(std::move(front), wave_flow));
     }
@@ -702,7 +722,8 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate(
     bool            corner_taper_enable,
     double          line_spacing_corner_mm,
     double          corner_taper_distance_mm,
-    double          corner_angle_threshold_deg)
+    double          corner_angle_threshold_deg,
+    SeamMode        seam_mode)
 {
     const coord_t base_spacing       = overhang_flow.scaled_spacing();
     const Flow    wave_flow          = wave_line_width > 0. ? overhang_flow.with_width(float(wave_line_width)) : overhang_flow;
@@ -882,7 +903,7 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate(
                         Polylines collected_fronts;
                         for (const Polylines &level : front_levels)
                             collected_fronts.insert(collected_fronts.end(), level.begin(), level.end());
-                        append_wave_fronts(split_region_paths, collected_fronts, wave_flow, zig_zag_connector_limit, wave_pattern);
+                        append_wave_fronts(split_region_paths, collected_fronts, wave_flow, zig_zag_connector_limit, wave_pattern, seam_mode);
                     }
                     if (! split_region_paths.empty()) {
                         append(overhang_region, split_region_paths);

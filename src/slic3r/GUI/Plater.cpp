@@ -17885,7 +17885,7 @@ bool Plater::calib_ooze(const OozeCalibParams& params, wxString& error)
 
 // OrcaGarageBuild: bridges between pillars and waves out from one, named by their span or reach, to set
 // the span supports of tree support (see libslic3r/SpanCalib.hpp). The gap tests give each piece its own
-// support gap and a limit of half its length, so a single row of support holds its middle.
+// support gap and a limit of half its length, so a row of support holds its middle (and, for waves, one its tip).
 bool Plater::calib_span(const SpanCalibParams& params, wxString& error)
 {
     auto print_config = &wxGetApp().preset_bundle->prints.get_edited_preset().config;
@@ -17963,7 +17963,7 @@ bool Plater::calib_span(const SpanCalibParams& params, wxString& error)
         break;
     case SpanCalibTest::WaveGap:
         // TRN: %1% is the number of wave pieces.
-        how_to_read = format_wxstr(_L("Wave support gap: %1% wave pieces, each with a row of support halfway out. The gaps rise from "
+        how_to_read = format_wxstr(_L("Wave support gap: %1% wave pieces, each with a row of support halfway out and one under the tip. The gaps rise from "
                                       "the front, and each piece has one more bump on top than the one before. Pick the smallest gap "
                                       "whose support comes off cleanly with the waves still flat over it, and set Wave top Z distance "
                                       "in the support settings to it."),

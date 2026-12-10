@@ -2479,7 +2479,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Max wave reach");
     def->category = L("Support");
     def->tooltip = L("How far wave overhangs reach out from the wall that holds them before they need support. Past it, tree "
-                     "support puts rows of support under the waves, spaced by this reach and the span support density. Find "
+                     "support puts rows of support under the waves, the last one under their tip, spaced by this reach and the span "
+                     "support density. Find "
                      "it with the bridge and wave support calibration. 0 leaves waves unsupported however far they reach.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
@@ -6333,7 +6334,8 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Strength");
     def->tooltip = L("Direction pattern across successive wave rings. Alternating (boustrophedon) minimizes "
                      "travel. Aligned keeps all rings same-direction for consistent flow but adds travel jumps. "
-                     "Random hides the start seam in high-visibility surfaces.");
+                     "Random hides the start seam in high-visibility surfaces. With the Smart pattern it applies "
+                     "where both ends of a line are about as well supported.");
     def->enum_keys_map = &ConfigOptionEnum<WaveOverhangSeamMode>::get_enum_values();
     def->enum_values.push_back("alternating");
     def->enum_values.push_back("aligned");

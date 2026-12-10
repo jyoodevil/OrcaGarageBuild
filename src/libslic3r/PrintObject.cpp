@@ -2543,6 +2543,31 @@ void PrintObject::apply_wave_overhang_floor_layer_authority()
                     const Polygons &shadow = layer->wave_overhang_shadow_polygons;
                     LayerRegion *layerm = layer->m_regions[region_id];
                     Surfaces &surfs = layerm->fill_surfaces.surfaces;
+
+                    // Orca: the extra bridge layer goes over the bottom bridge of the layer below before the
+                    // waves replace that bridge, so it ends up as a bottom bridge resting on the waves. The waves
+                    // hold it up, so over them it is floor like the rest of the shadow, not thick bridge lines.
+                    if (idx_layer > 0 && ! m_layers[idx_layer - 1]->wave_overhang_covered_polygons.empty()) {
+                        const Polygons waves_below = expand(m_layers[idx_layer - 1]->wave_overhang_covered_polygons,
+                                                            float(layerm->flow(frExternalPerimeter).scaled_width()));
+                        Surfaces split;
+                        split.reserve(surfs.size() + 2);
+                        for (Surface &s : surfs) {
+                            ExPolygons on_waves;
+                            if (s.surface_type == stBottomBridge)
+                                on_waves = intersection_ex(to_polygons(s), waves_below, ApplySafetyOffset::Yes);
+                            if (on_waves.empty()) {
+                                split.push_back(std::move(s));
+                                continue;
+                            }
+                            for (ExPolygon &ex : diff_ex(to_polygons(s), to_polygons(on_waves), ApplySafetyOffset::Yes))
+                                split.emplace_back(s, std::move(ex));
+                            for (ExPolygon &ex : on_waves)
+                                split.emplace_back(stInternalSolid, std::move(ex));
+                        }
+                        surfs = std::move(split);
+                    }
+
                     Surfaces new_surfaces;
                     new_surfaces.reserve(surfs.size() + 6);
                     for (Surface &s : surfs) {

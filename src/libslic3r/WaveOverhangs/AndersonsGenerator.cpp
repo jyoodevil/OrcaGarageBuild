@@ -44,7 +44,8 @@ GenerateResult AndersonsGenerator::generate(const ExPolygons   &overhang_area,
         params.corner_taper_enable,
         params.line_spacing_corner,
         params.corner_taper_distance,
-        params.corner_angle_threshold);
+        params.corner_angle_threshold,
+        params.seam_mode);
 
     GenerateResult r;
     r.paths    = std::move(paths);

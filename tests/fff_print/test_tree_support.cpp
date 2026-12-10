@@ -17,7 +17,15 @@
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/Polygon.hpp"
+#include <functional>
+#include <optional>
+#include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r::Test;
@@ -447,4 +455,163 @@ TEST_CASE("Wave nozzle temperature is held for the whole run of wave lines", "[W
     CHECK(restores == overrides);
     // The hotend is turned down while the first wave line is printed, not after it.
     CHECK(gcode.find("wave-overhang temp override") < gcode.find("; WAVE_OVERHANG_END"));
+}
+
+// The shelf reaches 40 mm past the cube, so a 20 mm reach puts rows at 20 mm and under the tip.
+TEST_CASE("Max wave reach puts the last row of support under the tip of the waves", "[TreeSupport][SpanSupport][WaveTip]")
+{
+    Slic3r::Print print;
+    slice_with_tree_support(wave_shelf_mesh(), print, "tree_slim", 30, 0, 0, {
+        { "support_critical_regions_only",                0 },
+        { "line_width",                                   0.42 },
+        { "wave_overhangs",                               1 },
+        { "support_remaining_areas_after_wave_overhangs", 1 },
+        { "support_wave_max_reach",                       20 },
+        { "support_span_density",                         1 },
+    });
+    BoundingBox object_box;
+    for (const Layer *layer : print.objects().front()->layers())
+        object_box.merge(get_extents(layer->lslices));
+    const Points supports = support_points(print);
+    REQUIRE(! supports.empty());
+    const BoundingBox support_box(supports);
+    INFO("support reaches x = " << unscale<double>(support_box.max.x()) << ", shelf tip at x = " << unscale<double>(object_box.max.x()));
+    CHECK(support_box.max.x() > object_box.max.x() - scale_(3.));
+}
+
+// Wave paths, or the paths of a role, anywhere under an extrusion entity.
+static void collect_paths(const ExtrusionEntity *entity, const std::function<bool(const ExtrusionPath &)> &keep,
+                          std::vector<const ExtrusionPath *> &out)
+{
+    if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(entity)) {
+        for (const ExtrusionEntity *child : collection->entities)
+            collect_paths(child, keep, out);
+    } else if (const auto *path = dynamic_cast<const ExtrusionPath *>(entity)) {
+        if (keep(*path))
+            out.push_back(path);
+    } else if (const auto *multi = dynamic_cast<const ExtrusionMultiPath *>(entity)) {
+        for (const ExtrusionPath &p : multi->paths)
+            if (keep(p))
+                out.push_back(&p);
+    } else if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(entity)) {
+        for (const ExtrusionPath &p : loop->paths)
+            if (keep(p))
+                out.push_back(&p);
+    }
+}
+
+// The extra bridge layer was put over the waves as thick bridge lines; over them it is floor.
+TEST_CASE("The layer over the waves is floor, not an extra bridge layer", "[WaveOverhang][WaveFloor]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               0.2 },
+        { "line_width",                 0.42 },
+        { "wave_overhangs",             1 },
+        { "wave_overhang_floor_layers", 2 },
+        { "enable_extra_bridge_layer",  "external_bridge_only" },
+    });
+    Slic3r::Print print;
+    Slic3r::Test::init_and_process_print({ wave_shelf_mesh() }, print, config);
+
+    const auto &layers  = print.objects().front()->layers();
+    size_t      checked = 0;
+    for (size_t i = 0; i + 1 < layers.size(); ++i) {
+        if (layers[i]->wave_overhang_covered_polygons.empty())
+            continue;
+        ++checked;
+        const Polygons waves = shrink(layers[i]->wave_overhang_covered_polygons, float(scale_(1.)));
+        std::vector<const ExtrusionPath *> bridges;
+        for (const LayerRegion *layerm : layers[i + 1]->regions())
+            collect_paths(&layerm->fills, [](const ExtrusionPath &p) { return p.role() == erBridgeInfill; }, bridges);
+        size_t over_waves = 0;
+        for (const ExtrusionPath *path : bridges)
+            for (const Point &pt : path->polyline.to_polyline().points)
+                over_waves += contains(waves, pt) ? 1 : 0;
+        INFO("layer " << i + 1 << ": " << bridges.size() << " bridge paths");
+        CHECK(over_waves == 0);
+    }
+    REQUIRE(checked > 0);
+}
+
+// Directions of the wave lines in G-code with the wave debug markers, one per wave path.
+static std::vector<Vec2d> wave_line_directions(const std::string &gcode)
+{
+    std::vector<Vec2d> out;
+    std::istringstream in(gcode);
+    std::string        line;
+    Vec2d              pos = Vec2d::Zero(), start = Vec2d::Zero(), end = Vec2d::Zero();
+    bool               inside = false, extruded = false;
+    while (std::getline(in, line)) {
+        if (line.rfind("; WAVE_OVERHANG_START", 0) == 0) {
+            inside   = true;
+            extruded = false;
+        } else if (line.rfind("; WAVE_OVERHANG_END", 0) == 0) {
+            if (inside && extruded)
+                out.emplace_back(end - start);
+            inside = false;
+        } else if (line.rfind("G1 ", 0) == 0) {
+            Vec2d              next = pos;
+            double             e    = 0.;
+            std::istringstream words(line.substr(0, line.find(';')));
+            std::string        word;
+            while (words >> word) {
+                if (word[0] == 'X')
+                    next.x() = std::stod(word.substr(1));
+                else if (word[0] == 'Y')
+                    next.y() = std::stod(word.substr(1));
+                else if (word[0] == 'E')
+                    e = std::stod(word.substr(1));
+            }
+            if (inside && e > 0. && next != pos) {
+                if (! extruded)
+                    start = pos;
+                extruded = true;
+                end      = next;
+            }
+            pos = next;
+        }
+    }
+    return out;
+}
+
+// Neighbouring long wave lines that run opposite ways, and the same way.
+static std::pair<int, int> wave_line_turns(const char *seam_mode)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",              0.2 },
+        { "line_width",                0.42 },
+        { "use_relative_e_distances",  1 },
+        { "wave_overhangs",            1 },
+        { "wave_overhang_pattern",     "smart" },
+        { "wave_overhang_seam_mode",   seam_mode },
+        { "wave_overhang_debug_gcode", 1 },
+    });
+    Slic3r::Print print;
+    Slic3r::Model model;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>{ wave_shelf_mesh() }, print, model, config);
+    int                  opposite = 0, same = 0;
+    std::optional<Vec2d> previous;
+    for (const Vec2d &dir : wave_line_directions(Slic3r::Test::gcode(print))) {
+        // Only the lines across the shelf, not the short ones at its corners.
+        if (dir.norm() < 5.)
+            continue;
+        if (previous)
+            ++(previous->dot(dir) < 0. ? opposite : same);
+        previous = dir;
+    }
+    return { opposite, same };
+}
+
+TEST_CASE("Smart waves across a straight shelf follow the seam mode", "[WaveOverhang][WaveSeam]")
+{
+    const std::pair<int, int> alternating = wave_line_turns("alternating");
+    INFO("alternating: " << alternating.first << " turned, " << alternating.second << " kept their direction");
+    REQUIRE(alternating.first + alternating.second > 10);
+    CHECK(alternating.first > 4 * alternating.second);
+
+    const std::pair<int, int> aligned = wave_line_turns("aligned");
+    INFO("aligned: " << aligned.first << " turned, " << aligned.second << " kept their direction");
+    CHECK(aligned.second > 4 * aligned.first);
 }

@@ -153,7 +153,7 @@ How ring-to-ring step varies across the wave.
 
 #### `wave_overhang_seam_mode`
 
-Direction pattern across successive rings.
+Direction pattern across successive rings. With the `smart` pattern it decides only where both ends of a line are about as well held, as across a straight shelf; elsewhere Smart starts each line from its better-held end. Starting every line from the same end there puts all the starts on one side, and the uneven pull twists the shelf as it cools.
 
 - **Type:** enum (`alternating` | `aligned` | `random`) · **Default:** `alternating`
 
@@ -218,7 +218,7 @@ Number of solid floor layers placed directly above a wave region. **Authoritativ
 - `N = 0` = zero solid layers above the wave footprint. The layer directly above the wave strip goes straight to sparse infill. Use for max material savings on purely aesthetic overhangs.
 - `N = 2` (default) = two solid-infill layers above the wave before sparse infill resumes. Standard mechanical backing.
 - `N = 3+` = heavier structural cap (slower, more filament, but stiffer).
-- **All N layers are `stInternalSolid` (regular solid infill); no bridge classification is used, since these layers sit on top of the wave extrusions (which are solid material) rather than spanning air.** Layer L+1 was previously misclassified as `stBottomBridge` and rendered as "Internal bridge" in the preview; that has been fixed so the whole floor window is uniform solid infill.
+- **All N layers are `stInternalSolid` (regular solid infill); no bridge classification is used, since these layers sit on top of the wave extrusions (which are solid material) rather than spanning air.** That includes the layer that *Extra bridge layers* would make a second bridge layer: it is placed over the overhang's bottom bridge before the waves replace that bridge, so over the waves it becomes floor too, not thick bridge lines.
 - **Interaction with `bottom_shell_layers`:** inside the wave shadow, the floor_layers value wins. Outside the wave shadow, Orca's normal shell rules still apply. Implementation: each affected layer gets a `wave_overhang_shadow_polygons` mask that is subtracted from the bottom-shell seed set in both `discover_vertical_shells` and `discover_horizontal_shells`, preventing further solid propagation above N.
 
 ### Support integration
@@ -238,7 +238,7 @@ When wave overhangs are on, generate supports only for overhang areas that *were
 An overhang held by two walls is bridged and one held by one wall gets waves; *Use wave overhangs instead of bridges* puts waves on the two-wall ones too, and turning wave overhangs off prints the one-wall ones as plain overhangs. Four tree support settings (Support > Advanced) decide how much support those spans get. All default to the earlier behaviour.
 
 - **Max wave reach** (`support_wave_max_reach`, mm, default 0): how far waves reach from the wall that holds them before they need support. 0 never supports waves.
-- **Span support density** (`support_span_density`, %, default 100): for bridges past *Max bridge length* and waves past *Max wave reach*, how many rows of support go under them. A bridge's rows run across its lines at even steps, as many as keep each stretch within the spacing; waves' rows follow the walls at each step out from them, up to the last with waves past it. The spacing is the limit times (1.01 − density): one limit at 1%, about half at 50%. 100% supports the whole area as before, and 0% none of it.
+- **Span support density** (`support_span_density`, %, default 100): for bridges past *Max bridge length* and waves past *Max wave reach*, how many rows of support go under them. A bridge's rows run across its lines at even steps, as many as keep each stretch within the spacing; waves' rows follow the walls, evenly spaced out to a last row under the tip, since the free tip curls and sags the most. The spacing is the limit times (1.01 − density): one limit at 1%, about half at 50%. 100% supports the whole area as before, and 0% none of it.
 - **Bridge top Z distance** (`support_bridge_top_z_distance`, mm, default 0): the gap under bridge supports, measured from the bottom of the bridge lines. Thick bridges hang their lines a nozzle diameter below the top of their layer, so without this they print into a gap of one layer. Bridges sag into their support.
 - **Wave top Z distance** (`support_wave_top_z_distance`, mm, default 0): the gap under wave supports. Waves curl up away from their support, so they can take a different gap from bridges.
 

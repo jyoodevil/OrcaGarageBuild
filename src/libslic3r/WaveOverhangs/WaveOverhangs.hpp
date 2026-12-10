@@ -18,6 +18,7 @@
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "IGenerator.hpp"
 
 namespace Slic3r::WaveOverhangs {
 
@@ -43,7 +44,9 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate(
     bool            corner_taper_enable        = false,
     double          line_spacing_corner_mm    = 0.0,
     double          corner_taper_distance_mm  = 0.0,
-    double          corner_angle_threshold_deg = 90.0);
+    double          corner_angle_threshold_deg = 90.0,
+    // Which end Smart starts a line from when both ends are about as well held.
+    SeamMode        seam_mode                 = SeamMode::Alternating);
 
 } // namespace Slic3r::WaveOverhangs
 

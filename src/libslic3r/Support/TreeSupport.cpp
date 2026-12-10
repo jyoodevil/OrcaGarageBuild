@@ -799,19 +799,40 @@ static ExPolygons bridge_support_rows(const ExPolygons &zone, double angle, coor
     return union_ex(kept);
 }
 
-// Orca: rows of support under waves, every spacing out from the walls that hold them, up to the last
-// one with waves past it.
+// Orca: rows of support under waves that reach further than spacing out from the walls that hold them,
+// evenly spaced at most spacing apart with the last one under the tip, since the free tip curls and sags
+// the most.
 static ExPolygons wave_support_rows(const ExPolygons &under_waves, const ExPolygons &walls, coordf_t spacing, coord_t band)
 {
     BoundingBox box = get_extents(under_waves);
-    box.offset(coord_t(box.size().cast<double>().norm()));
+    const coordf_t diagonal = box.size().cast<double>().norm();
+    box.offset(coord_t(diagonal));
     const Polygons near_walls = ClipperUtils::clip_clipper_polygons_with_subject_bbox(walls, box);
-    ExPolygons     rows;
-    for (coordf_t reach = spacing;; reach += spacing) {
-        const Polygons outer = expand(near_walls, float(reach + band / 2));
-        if (diff_ex(under_waves, outer).empty())
-            break;
-        append(rows, intersection_ex(under_waves, diff(outer, expand(near_walls, float(reach - band / 2)))));
+    if (near_walls.empty())
+        return {};
+    ExPolygons rows;
+    for (const ExPolygon &waves : under_waves) {
+        const auto covered_within = [&](coordf_t reach) { return diff_ex(waves, expand(near_walls, float(reach))).empty(); };
+        // How far these waves reach from the walls, to within 0.1 mm.
+        coordf_t lo = 0., hi = spacing + band / 2;
+        if (covered_within(hi))
+            continue;
+        while (! covered_within(hi)) {
+            lo = hi;
+            hi += spacing;
+            if (hi > 2 * diagonal + spacing)
+                break;
+        }
+        while (hi - lo > scale_(0.1)) {
+            const coordf_t mid = 0.5 * (lo + hi);
+            (covered_within(mid) ? hi : lo) = mid;
+        }
+        const coordf_t last  = hi - band / 2;
+        const int      count = int(std::ceil(last / spacing));
+        for (int k = 1; k <= count; ++k) {
+            const coordf_t reach = last * k / count;
+            append(rows, intersection_ex(waves, diff(expand(near_walls, float(reach + band / 2)), expand(near_walls, float(reach - band / 2)))));
+        }
     }
     return union_ex(rows);
 }
