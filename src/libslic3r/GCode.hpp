@@ -853,6 +853,9 @@ protected:
     // Used by travel_to() so the *leading* travel to a wave-overhang path uses the
     // wave-overhang travel speed override (the flag is set before that travel emits).
     bool                                m_inside_wave_overhang = false;
+    // Orca: hotend temperature to put back when a run of wave lines printed at
+    // wave_overhang_nozzle_temp ends; 0 while no override is in effect.
+    int                                 m_wave_restore_temp = 0;
     // Orca: accumulated wave-extrusion time on the current layer (seconds).
     // Used by wave_overhang_min_layer_time; reset at each layer change.
     double                              m_wave_layer_accumulated_time = 0.;
@@ -1038,6 +1041,8 @@ protected:
 
     double      calc_max_volumetric_speed(const double layer_height, const double line_width, const std::string co_str);
     std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1);
+    // Orca: G-code putting the hotend back to the filament temperature after wave lines, if they lowered it.
+    std::string restore_wave_nozzle_temp();
     bool _needSAFC(const ExtrusionPath &path);
     void print_machine_envelope(GCodeOutputStream& file, Print& print);
     void _print_first_layer_bed_temperature(GCodeOutputStream &file, Print &print, const std::string &gcode, unsigned int first_printing_extruder_id, bool wait);

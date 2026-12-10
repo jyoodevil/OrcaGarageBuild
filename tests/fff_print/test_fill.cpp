@@ -37,6 +37,7 @@
 #include "libslic3r/Fill/Fill.hpp"
 #include "libslic3r/Fill/FillAdaptive.hpp"
 #include "libslic3r/Fill/FillGyroid.hpp"
+#include "libslic3r/Fill/FillRectilinear.hpp"
 #include "libslic3r/Fill/AdaptiveInfillField.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Geometry.hpp"
@@ -2415,5 +2416,69 @@ TEST_CASE("Infill lines that cannot reverse join only end to start", "[Fill]")
         auto position = [&points](const Point &p) { return std::find(points.begin(), points.end(), p) - points.begin(); };
         CHECK(position(a) < position(b));
         CHECK(position(c) < position(d));
+    }
+}
+
+TEST_CASE("Bridge lines are fitted from wall to wall", "[Fill][BridgeFill]")
+{
+    coord_t x0 = 0, spacing = 0;
+    size_t  lines = 0;
+    const coord_t s = scale_(0.391);
+
+    SECTION("a width that is not a whole number of spacings packs the lines slightly closer") {
+        REQUIRE(fit_lines_to_width(0, scale_(7.2), s, x0, spacing, lines));
+        CHECK(spacing <= s);
+        CHECK(spacing > s * 0.95);
+        CHECK(x0 > 0);
+        CHECK(x0 < scale_(0.02));
+        // The last line sits just inside the far end.
+        const coord_t last = x0 + coord_t(lines - 1) * spacing;
+        CHECK(last < scale_(7.2));
+        CHECK(last > scale_(7.2 - 0.03));
+    }
+    SECTION("a width just over one spacing spreads two lines a little rather than packing three") {
+        REQUIRE(fit_lines_to_width(0, coord_t(s * 1.05), s, x0, spacing, lines));
+        CHECK(lines == 2);
+        CHECK(spacing > s);
+        CHECK(spacing <= s * 1.2);
+    }
+    SECTION("a width narrower than most of one spacing keeps the old layout") {
+        CHECK_FALSE(fit_lines_to_width(0, coord_t(s * 0.5), s, x0, spacing, lines));
+    }
+
+    SECTION("a bridge area 7.6 mm wide gets lines right up to both edges") {
+        const double width = 7.6;
+        const coord_t w = coord_t(scale_(width)), h = coord_t(scale_(30.));
+        ExPolygon     area(Polygon({ Point(0, 0), Point(w, 0), Point(w, h), Point(0, h) }));
+        std::unique_ptr<Fill> filler(Fill::new_from_type(ipRectilinear));
+        filler->bounding_box = get_extents(area.contour);
+        filler->angle        = 0.f;
+        filler->spacing      = 0.391;
+
+        FillParams params;
+        params.density       = 1.f;
+        params.dont_adjust   = true;
+        params.fill_to_width = true;
+        Surface surface(stBottomBridge, area);
+        const Polylines paths = filler->fill_surface(&surface, params);
+        REQUIRE(! paths.empty());
+
+        // Positions of the long vertical runs, i.e. the bridge lines themselves.
+        std::vector<double> xs;
+        for (const Polyline &pl : paths)
+            for (size_t i = 1; i < pl.points.size(); ++ i) {
+                const Point &a = pl.points[i - 1], &b = pl.points[i];
+                if (std::abs(a.x() - b.x()) < scale_(0.001) && std::abs(a.y() - b.y()) > scale_(10.))
+                    xs.push_back(unscale<double>(a.x()));
+            }
+        std::sort(xs.begin(), xs.end());
+        xs.erase(std::unique(xs.begin(), xs.end(), [](double a, double b) { return std::abs(a - b) < 0.001; }), xs.end());
+        REQUIRE(xs.size() > 2);
+        // Each outermost line's edge reaches its side of the area.
+        CHECK(xs.front() - 0.391 / 2 < 0.05);
+        CHECK(width - xs.back() - 0.391 / 2 < 0.05);
+        // And no two neighbouring lines are further apart than asked.
+        for (size_t i = 1; i < xs.size(); ++ i)
+            CHECK(xs[i] - xs[i - 1] <= 0.391 + 1e-4);
     }
 }

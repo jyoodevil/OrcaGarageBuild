@@ -2750,6 +2750,31 @@ static void polylines_from_paths(const std::vector<MonotonicRegionLink> &path, c
     }
 }
 
+// Orca: spacing and first line position that put the outermost of a set of parallel lines on both
+// ends of [lo, hi], packing the lines closer than `spacing` rather than further apart. Returns false
+// when the width only fits them more than 15% closer and the next coarser count would spread them more
+// than 20% wider (the same limit as Fill::_adjust_solid_spacing()); the caller then keeps its own layout.
+bool fit_lines_to_width(coord_t lo, coord_t hi, coord_t spacing, coord_t &x0, coord_t &fitted_spacing, size_t &n_lines)
+{
+    // Keep the outermost lines just inside the ends so they still cross the area's boundary.
+    const coord_t margin = coord_t(scale_(0.01));
+    const coord_t usable = hi - lo - 2 * margin;
+    if (spacing <= 0 || usable <= 0)
+        return false;
+    coord_t intervals = std::max<coord_t>(1, (usable + spacing - 1) / spacing);
+    if (usable / intervals < spacing * 0.85) {
+        if (intervals == 1)
+            return false;
+        --intervals;
+        if (usable / intervals > spacing * 1.2)
+            return false;
+    }
+    fitted_spacing = usable / intervals;
+    x0             = lo + margin;
+    n_lines        = size_t(intervals) + 1;
+    return true;
+}
+
 bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillParams &params, float angleBase, float pattern_shift, Polylines &polylines_out)
 {
     // At the end, only the new polylines will be rotated back.
@@ -2815,6 +2840,18 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
 	coord_t x0 = bounding_box.min(0);
 	if (params.full_infill())
 		x0 += (line_spacing + coord_t(SCALED_EPSILON)) / 2;
+    // Orca: span the lines from wall to wall instead of leaving the remainder of the grid at the walls.
+    if (params.full_infill() && params.dont_adjust && params.fill_to_width && ! this->has_consistent_pattern()) {
+        const BoundingBox bbox_inner = poly_with_offset.bounding_box_inner();
+        coord_t fitted_x0, fitted_spacing;
+        size_t  fitted_lines;
+        if (bbox_inner.defined &&
+            fit_lines_to_width(bbox_inner.min.x(), bbox_inner.max.x(), line_spacing, fitted_x0, fitted_spacing, fitted_lines)) {
+            x0           = fitted_x0;
+            line_spacing = fitted_spacing;
+            n_vlines     = fitted_lines;
+        }
+    }
 
     int gap_line = params.horiz_move / line_spacing;
     if (gap_line % 2 == 0) {

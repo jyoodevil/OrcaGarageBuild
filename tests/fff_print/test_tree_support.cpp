@@ -16,6 +16,9 @@
 #include "test_helpers.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Model.hpp"
+#include <string>
+#include <vector>
 
 using namespace Slic3r::Test;
 using namespace Slic3r;
@@ -406,4 +409,42 @@ TEST_CASE("Max wave reach keeps rows of support under waves past it", "[TreeSupp
         has_waves |= !layer->wave_overhang_covered_polygons.empty();
     REQUIRE(has_waves);
     REQUIRE(support_points(limited).size() > support_points(unlimited).size());
+}
+
+static size_t count_occurrences(const std::string &text, const std::string &needle)
+{
+    size_t n = 0;
+    for (size_t pos = text.find(needle); pos != std::string::npos; pos = text.find(needle, pos + needle.size()))
+        ++n;
+    return n;
+}
+
+// Smart prints each wave line as its own path, so a per-line override would keep switching the hotend.
+TEST_CASE("Wave nozzle temperature is held for the whole run of wave lines", "[WaveOverhang][WaveTemp]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               0.2 },
+        { "line_width",                 0.42 },
+        { "nozzle_temperature",         215 },
+        { "wave_overhangs",             1 },
+        { "wave_overhang_pattern",      "smart" },
+        { "wave_overhang_nozzle_temp",  190 },
+        { "wave_overhang_debug_gcode",  1 },
+    });
+    Slic3r::Print print;
+    Slic3r::Model model;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>{ wave_shelf_mesh() }, print, model, config);
+    const std::string gcode = Slic3r::Test::gcode(print);
+
+    const size_t wave_paths = count_occurrences(gcode, "; WAVE_OVERHANG_START");
+    const size_t overrides  = count_occurrences(gcode, "M104 S190 ; wave-overhang temp override");
+    const size_t restores   = count_occurrences(gcode, "M104 S215 ; wave-overhang temp restore");
+    INFO(wave_paths << " wave paths, " << overrides << " overrides, " << restores << " restores");
+    REQUIRE(wave_paths > 3);
+    CHECK(overrides >= 1);
+    CHECK(overrides < wave_paths);
+    CHECK(restores == overrides);
+    // The hotend is turned down before the first wave line, not after it.
+    CHECK(gcode.find("wave-overhang temp override") < gcode.find("; WAVE_OVERHANG_START"));
 }

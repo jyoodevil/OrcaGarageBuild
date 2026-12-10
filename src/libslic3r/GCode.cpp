@@ -9256,20 +9256,24 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
         gcode += buf;
     }
 
-    // Orca: wave-overhang nozzle temperature override. M104 (no wait) at region start,
-    // restored at region end. The first wave line prints at mixed temperature; by the
-    // time the region finishes the hotend is settled.
+    // Orca: wave-overhang nozzle temperature override, held for a whole run of wave lines: M104 (no wait)
+    // when the first wave line starts, put back when the next other extrusion starts, at a tool change or
+    // at the end of the print. Setting it per line made the hotend chase a new setpoint every few seconds,
+    // since the Smart pattern prints each wave line as its own path.
     const int wave_nozzle_temp = m_config.wave_overhang_nozzle_temp.value;
-    const bool wave_temp_active = path.wave_overhang && wave_nozzle_temp > 0;
-    int restore_nozzle_temp = 0;
-    if (wave_temp_active) {
-        const ConfigOption *o = m_config.option("nozzle_temperature");
-        if (auto *ints = dynamic_cast<const ConfigOptionInts*>(o))
-            restore_nozzle_temp = ints->values.empty() ? 0 : ints->values[0];
-        char buf[64];
-        snprintf(buf, sizeof(buf), "M104 S%d ; wave-overhang temp override\n", wave_nozzle_temp);
-        gcode += buf;
-    }
+    if (path.wave_overhang && wave_nozzle_temp > 0) {
+        if (m_wave_restore_temp == 0 && m_writer.filament() != nullptr) {
+            const size_t fi = get_filament_config_index(int(m_writer.filament()->id()));
+            m_wave_restore_temp = on_first_layer() ? m_config.nozzle_temperature_initial_layer.get_at(fi) :
+                                                     m_config.nozzle_temperature.get_at(fi);
+            if (m_wave_restore_temp > 0) {
+                char buf[64];
+                snprintf(buf, sizeof(buf), "M104 S%d ; wave-overhang temp override\n", wave_nozzle_temp);
+                gcode += buf;
+            }
+        }
+    } else
+        gcode += this->restore_wave_nozzle_temp();
 
     const std::string  bridge_description = is_bridge(path.role()) ? path_description + " (bridge)" : std::string();
     const std::string &description        = bridge_description.empty() ? path_description : bridge_description;
@@ -10449,11 +10453,6 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
     // Orca: wave-overhang — close fan-override scope and clear state flag.
     if (wave_fan_active || wave_floor_fan_active)
         gcode += ";_WAVE_OVERHANG_FAN_END\n";
-    if (wave_temp_active && restore_nozzle_temp > 0) {
-        char buf[64];
-        snprintf(buf, sizeof(buf), "M104 S%d ; wave-overhang temp restore\n", restore_nozzle_temp);
-        gcode += buf;
-    }
     if (path.wave_overhang)
         m_inside_wave_overhang = false;
 
@@ -11869,11 +11868,24 @@ void GCode::update_placeholder_parser_with_variant_params()
     }
 }
 
+std::string GCode::restore_wave_nozzle_temp()
+{
+    if (m_wave_restore_temp <= 0)
+        return {};
+    char buf[64];
+    snprintf(buf, sizeof(buf), "M104 S%d ; wave-overhang temp restore\n", m_wave_restore_temp);
+    m_wave_restore_temp = 0;
+    return buf;
+}
+
 std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bool by_object, int toolchange_temp_override, bool defer_temp_wait)
 {
     int new_extruder_id = get_extruder_id(new_filament_id);
     if (!m_writer.need_toolchange(new_filament_id))
         return "";
+    // Orca: hand the outgoing tool back its own temperature before the tool change sets temperatures.
+    if (m_wave_restore_temp > 0)
+        return this->restore_wave_nozzle_temp() + this->set_extruder(new_filament_id, print_z, by_object, toolchange_temp_override, defer_temp_wait);
 
     // if we are running a single-extruder setup, just set the extruder and return nothing
     if (!m_writer.multiple_extruders) {

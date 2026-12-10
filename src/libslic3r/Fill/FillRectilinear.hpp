@@ -236,6 +236,10 @@ Points sample_grid_pattern(const ExPolygon &expolygon, coord_t spacing, const Bo
 Points sample_grid_pattern(const ExPolygons &expolygons, coord_t spacing, const BoundingBox &global_bounding_box);
 Points sample_grid_pattern(const Polygons &polygons, coord_t spacing, const BoundingBox &global_bounding_box);
 
+// Line layout that puts the outermost of a set of parallel lines on both ends of [lo, hi], packing the
+// lines closer than `spacing` rather than further apart. False when the width does not allow it.
+bool fit_lines_to_width(coord_t lo, coord_t hi, coord_t spacing, coord_t &x0, coord_t &fitted_spacing, size_t &n_lines);
+
 } // namespace Slic3r
 
 #endif // slic3r_FillRectilinear_hpp_
