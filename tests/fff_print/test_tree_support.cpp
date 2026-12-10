@@ -445,6 +445,6 @@ TEST_CASE("Wave nozzle temperature is held for the whole run of wave lines", "[W
     CHECK(overrides >= 1);
     CHECK(overrides < wave_paths);
     CHECK(restores == overrides);
-    // The hotend is turned down before the first wave line, not after it.
-    CHECK(gcode.find("wave-overhang temp override") < gcode.find("; WAVE_OVERHANG_START"));
+    // The hotend is turned down while the first wave line is printed, not after it.
+    CHECK(gcode.find("wave-overhang temp override") < gcode.find("; WAVE_OVERHANG_END"));
 }

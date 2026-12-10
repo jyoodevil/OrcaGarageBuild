@@ -2448,7 +2448,8 @@ TEST_CASE("Bridge lines are fitted from wall to wall", "[Fill][BridgeFill]")
 
     SECTION("a bridge area 7.6 mm wide gets lines right up to both edges") {
         const double width = 7.6;
-        const coord_t w = coord_t(scale_(width)), h = coord_t(scale_(30.));
+        // At angle 0 the rectilinear lines run along X, so the area is 30 mm long and `width` deep in Y.
+        const coord_t w = coord_t(scale_(30.)), h = coord_t(scale_(width));
         ExPolygon     area(Polygon({ Point(0, 0), Point(w, 0), Point(w, h), Point(0, h) }));
         std::unique_ptr<Fill> filler(Fill::new_from_type(ipRectilinear));
         filler->bounding_box = get_extents(area.contour);
@@ -2463,13 +2464,13 @@ TEST_CASE("Bridge lines are fitted from wall to wall", "[Fill][BridgeFill]")
         const Polylines paths = filler->fill_surface(&surface, params);
         REQUIRE(! paths.empty());
 
-        // Positions of the long vertical runs, i.e. the bridge lines themselves.
+        // Positions of the long runs along X, i.e. the bridge lines themselves.
         std::vector<double> xs;
         for (const Polyline &pl : paths)
             for (size_t i = 1; i < pl.points.size(); ++ i) {
                 const Point &a = pl.points[i - 1], &b = pl.points[i];
-                if (std::abs(a.x() - b.x()) < scale_(0.001) && std::abs(a.y() - b.y()) > scale_(10.))
-                    xs.push_back(unscale<double>(a.x()));
+                if (std::abs(a.y() - b.y()) < scale_(0.001) && std::abs(a.x() - b.x()) > scale_(10.))
+                    xs.push_back(unscale<double>(a.y()));
             }
         std::sort(xs.begin(), xs.end());
         xs.erase(std::unique(xs.begin(), xs.end(), [](double a, double b) { return std::abs(a - b) < 0.001; }), xs.end());
