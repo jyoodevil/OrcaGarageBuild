@@ -1710,7 +1710,66 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
                 append(this->out_wave_overhang_covered_polygons, fill_carve);
             }
         }
+
+        const double sloped_wall_angle = this->config->wave_overhang_sloped_wall_angle.value;
+        if (use_wave_overhangs && sloped_wall_angle > 0.)
+            this->apply_sloped_wall_waves(island_region, sloped_wall_angle);
     }
+}
+
+// Orca: a wall that slopes out a little each layer stays inside its own walls, so the waves above never see
+// it, and only support holds it up. Where it steps out past the layer below further than the sloped wall angle
+// allows, wave lines take over from the walls over the strip that hangs past the layer below, grown out from
+// that layer like any other waves, and support leaves the strip out.
+void PerimeterGenerator::apply_sloped_wall_waves(const ExPolygon &island_region, double angle_deg)
+{
+    const Polygons lower   = to_polygons(*this->lower_slices);
+    const Polygons island  = to_polygons(island_region);
+    const coord_t  spacing = this->perimeter_flow.scaled_spacing();
+    // How far a layer may step out past the one below with its wall no flatter than the angle.
+    const coord_t  allowed = coord_t(scale_(this->layer_height / std::tan(angle_deg * PI / 180.)));
+    // Where the island steps out further than that, leaving out what the waves already took.
+    const Polygons steep = opening(diff(island, expand(lower, float(allowed))), float(spacing / 4));
+    if (steep.empty())
+        return;
+    const Polygons strip = diff(intersection(diff(island, lower), expand(steep, float(allowed + spacing))),
+                                this->out_wave_overhang_covered_polygons);
+    if (strip.empty())
+        return;
+
+    // The island near the strip, so the waves have the layer below to grow out from. The strip is narrower
+    // than the walls, so no wall is kept around it: the walls over it are what the waves replace.
+    const ExPolygons wave_input = intersection_ex(island, expand(strip, float(3 * spacing)));
+    auto [wave_regions, filled_area] = generate_wave_overhang_paths(wave_input, this->lower_slices_polygons(), /*perimeter_count=*/0,
+                                                                    /*additional_shell_count=*/0, *this->config, this->overhang_flow,
+                                                                    this->m_scaled_resolution);
+    if (wave_regions.empty() || filled_area.empty())
+        return;
+    // The parts of the strip the waves took. One they left as bridgeable keeps its walls and its support.
+    Polygons         waved;
+    const ExPolygons filled = union_ex(filled_area);
+    for (ExPolygon &part : union_ex(strip))
+        if (overlaps(ExPolygons{ part }, filled))
+            polygons_append(waved, to_polygons(std::move(part)));
+    if (waved.empty())
+        return;
+
+    const double flow_mm3_per_mm = this->config->wave_overhang_flow_mm3_per_mm.value;
+    ExtrusionEntityCollection *perimeters = static_cast<ExtrusionEntityCollection *>(this->loops->entities.back());
+    ExtrusionEntityCollection  replaced{};
+    replaced.no_sort = perimeters->no_sort;
+    for (ExtrusionPaths &paths : wave_regions) {
+        for (ExtrusionPath &path : paths)
+            if (path.wave_overhang)
+                path.mm3_per_mm = flow_mm3_per_mm;
+        replaced.append(paths);
+    }
+    // Every wall over the strip gives way, and those within half a line of it, which the waves' anchor
+    // covers; the walls further in stay on the layer below.
+    ExtrusionEntityCollection kept = clip_inner_perimeters_in_zone(*perimeters, expand(waved, float(spacing / 2), jtRound, 0.), 0);
+    replaced.append(std::move(kept.entities));
+    perimeters->swap(replaced);
+    append(this->out_wave_overhang_covered_polygons, waved);
 }
 
 // Reorient loop direction

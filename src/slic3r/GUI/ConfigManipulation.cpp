@@ -1349,6 +1349,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     for (const std::string &k : {
         std::string("wave_overhangs_instead_of_bridges"),
         std::string("wave_overhang_outer_perimeters"),
+        std::string("wave_overhang_sloped_wall_angle"),
         std::string("wave_overhang_flow_mm3_per_mm"),
         std::string("wave_overhang_end_retract_length"),
         std::string("wave_overhang_print_speed"),

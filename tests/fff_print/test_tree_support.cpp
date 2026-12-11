@@ -21,6 +21,8 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Polygon.hpp"
+#include "libslic3r/TriangleMesh.hpp"
+#include <cmath>
 #include <functional>
 #include <optional>
 #include <sstream>
@@ -614,4 +616,61 @@ TEST_CASE("Smart waves across a straight shelf follow the seam mode", "[WaveOver
     const std::pair<int, int> aligned = wave_line_turns("aligned");
     INFO("aligned: " << aligned.first << " turned, " << aligned.second << " kept their direction");
     CHECK(aligned.second > 4 * aligned.first);
+}
+
+// A 10 x 30 mm pillar under a beam whose long sides slope out at 25° from horizontal for 3 mm, like the
+// underside of a trough: 0.43 mm a 0.2 mm layer, less than the walls are wide, so waves never reach it
+// on their own.
+static TriangleMesh sloped_beam_mesh()
+{
+    // The pillar overlaps the beam rather than meeting it; a coplanar join slices ambiguously.
+    TriangleMesh       mesh = make_cube(10, 30, 10.5);
+    const float        out  = float(3. / std::tan(25. * PI / 180.));
+    std::vector<Vec3f> corners;
+    for (float y : { 0.f, 30.f })
+        for (const Vec2f &xz : { Vec2f(0.f, 10.f), Vec2f(10.f, 10.f), Vec2f(-out, 13.f), Vec2f(10.f + out, 13.f),
+                                 Vec2f(-out, 16.f), Vec2f(10.f + out, 16.f) })
+            corners.emplace_back(xz.x(), y, xz.y());
+    mesh.merge(TriangleMesh(its_convex_hull(corners)));
+    return mesh;
+}
+
+static size_t layers_with_waves(const Slic3r::Print &print, double z_from, double z_to)
+{
+    size_t count = 0;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        if (layer->print_z <= z_from || layer->print_z >= z_to)
+            continue;
+        std::vector<const ExtrusionPath *> waves;
+        for (const LayerRegion *layerm : layer->regions())
+            collect_paths(&layerm->perimeters, [](const ExtrusionPath &p) { return p.wave_overhang; }, waves);
+        count += waves.empty() ? 0 : 1;
+    }
+    return count;
+}
+
+TEST_CASE("Walls sloping out flatter than the sloped wall angle get waves instead of support", "[WaveOverhang][WaveSlope]")
+{
+    const auto slice = [](double angle, Slic3r::Print &print) {
+        slice_with_tree_support(sloped_beam_mesh(), print, "tree_slim", 30, 0, 0, {
+            { "support_critical_regions_only",                0 },
+            { "line_width",                                   0.42 },
+            { "wave_overhangs",                               1 },
+            { "support_remaining_areas_after_wave_overhangs", 1 },
+            { "wave_overhang_sloped_wall_angle",              angle },
+        });
+    };
+    Slic3r::Print plain, sloped;
+    slice(0., plain);
+    slice(40., sloped);
+
+    // The slope spans the 15 layers from z = 10 to 13.
+    CHECK(layers_with_waves(plain, 10.5, 13.) == 0);
+    CHECK(layers_with_waves(sloped, 10.5, 13.) >= 10);
+
+    const size_t supported = support_points(plain).size();
+    const size_t waved     = support_points(sloped).size();
+    INFO(supported << " support points with walls on the slope, " << waved << " with waves");
+    REQUIRE(supported > 0);
+    CHECK(waved < supported / 4);
 }

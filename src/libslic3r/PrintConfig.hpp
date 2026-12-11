@@ -1557,6 +1557,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                 wave_overhangs))
     ((ConfigOptionBool,                 wave_overhangs_instead_of_bridges))
     ((ConfigOptionInt,                  wave_overhang_outer_perimeters))
+    ((ConfigOptionFloat,                wave_overhang_sloped_wall_angle))
     ((ConfigOptionFloat,                wave_overhang_perimeter_overlap))
     ((ConfigOptionFloat,                wave_overhang_minimum_width))
     ((ConfigOptionEnum<WaveOverhangPattern>, wave_overhang_pattern))

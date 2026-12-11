@@ -67,6 +67,15 @@ Soft/metadata-only slope threshold. **Currently not enforced**; retained on the 
 - **Why it's inert:** the actual slope filter for what becomes an overhang is Orca's upstream *Strength → Detect overhang walls* + *Overhang reverse threshold* pipeline. By the time a region reaches the wave generator, it has already been classified as `erOverhangPerimeter`. A secondary local envelope check (earlier implementations) rejected every legitimate strip because the strip extends roughly one layer-height beyond the supported region by construction. If you want fewer or more overhangs flagged, adjust Orca's upstream thresholds instead.
 - **What to do today:** leave it at `0`. Use *Overhang reverse threshold* (Strength tab) to control which walls the slicer considers overhangs.
 
+#### `wave_overhang_sloped_wall_angle`
+
+Waves for walls that slope out a little each layer, such as the underside of a trough or a flared rim.
+
+- **Type:** float (°) · **Default:** `0` (off) · **Range:** `0 to 89`
+- **Why it's needed:** the wave region starts inside the walls kept around it and is measured against the layer below grown by half a nozzle, so a layer has to step out further than a wall plus half a nozzle before waves reach it. A wall sloping out at 20° to 30° steps out 0.3 to 0.5 mm a 0.16 mm layer, so it prints as an overhang wall and only support holds it up.
+- **What it does:** where a layer steps out past the layer below by more than `layer height / tan(angle)`, the strip hanging past the layer below gets wave lines grown out from that layer, and every wall over the strip, or within half a line of it, gives way to them. The walls further in stay on the layer below. The strip joins the wave coverage, so with *Support unfilled wave overhang areas* on, support leaves it out. It gets no floor layers: the next layer's walls sit on it.
+- **Choosing it:** set it to the support *Threshold angle* to wave what support would hold. Overhangs with nothing under them, and ones the waves leave as bridgeable, still get support.
+
 #### `wave_overhang_min_length`
 
 Minimum perimeter length (mm) of a detected overhang below which wave generation is skipped.

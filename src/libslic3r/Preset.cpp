@@ -1181,6 +1181,7 @@ static std::vector<std::string> s_Preset_print_options{
     "wave_overhangs",
     "wave_overhangs_instead_of_bridges",
     "wave_overhang_outer_perimeters",
+    "wave_overhang_sloped_wall_angle",
     "wave_overhang_perimeter_overlap",
     "wave_overhang_minimum_width",
     "wave_overhang_pattern",

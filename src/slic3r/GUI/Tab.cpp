@@ -2954,6 +2954,7 @@ void TabPrint::build()
 
         optgroup = page->new_optgroup(L("Detection"), L"param_overhang");
         optgroup->append_single_option_line("wave_overhang_min_angle");
+        optgroup->append_single_option_line("wave_overhang_sloped_wall_angle");
         optgroup->append_single_option_line("wave_overhang_min_length");
         optgroup->append_single_option_line("wave_overhang_max_iterations");
 

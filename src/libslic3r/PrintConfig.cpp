@@ -5950,6 +5950,21 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->set_default_value(new ConfigOptionInt(1));
 
+    def = this->add("wave_overhang_sloped_wall_angle", coFloat);
+    def->label = L("Sloped wall angle");
+    def->category = L("Strength");
+    def->tooltip = L("Walls that slope out flatter than this angle, measured from horizontal, get wave lines where "
+                     "they hang past the layer below, in place of their walls there. Such a wall steps out less than "
+                     "its own width each layer, so waves never reach it otherwise, and only support holds it up. "
+                     "With Support unfilled wave overhang areas on, support leaves these waves out, so setting this "
+                     "to the support threshold angle waves what support would hold. Overhangs with nothing under "
+                     "them still get support. 0 turns it off.");
+    def->sidetext = L("°");
+    def->mode = comAdvanced;
+    def->min = 0;
+    def->max = 89;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
     def = this->add("wave_overhang_perimeter_overlap", coFloat);
     def->label = L("Perimeter overlap");
     def->category = L("Strength");
