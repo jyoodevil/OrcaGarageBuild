@@ -1760,8 +1760,13 @@ void PerimeterGenerator::apply_sloped_wall_waves(const ExPolygon &island_region,
     replaced.no_sort = perimeters->no_sort;
     for (ExtrusionPaths &paths : wave_regions) {
         for (ExtrusionPath &path : paths)
-            if (path.wave_overhang)
-                path.mm3_per_mm = flow_mm3_per_mm;
+            if (path.wave_overhang) {
+                // The lines anchoring onto the layer below rest on it like a wall rather than hanging, and a
+                // slope puts one there every layer, so they get a wall's flow.
+                const Polyline line = path.polyline.to_polyline();
+                const bool on_lower = total_length(intersection_pl(Polylines{ line }, lower)) > 0.5 * line.length();
+                path.mm3_per_mm = on_lower ? this->perimeter_flow.mm3_per_mm() : flow_mm3_per_mm;
+            }
         replaced.append(paths);
     }
     // Every wall over the strip gives way, and those within half a line of it, which the waves' anchor
