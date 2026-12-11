@@ -619,7 +619,7 @@ TEST_CASE("Smart waves across a straight shelf follow the seam mode", "[WaveOver
 }
 
 // A 10 x 30 mm pillar under a beam whose long sides slope out at 25° from horizontal for 3 mm, like the
-// underside of a trough: 0.43 mm a 0.2 mm layer, less than the walls are wide, so waves never reach it
+// underside of a trough: 0.34 mm a 0.16 mm layer, less than the walls are wide, so waves never reach it
 // on their own.
 static TriangleMesh sloped_beam_mesh()
 {
@@ -649,10 +649,13 @@ static size_t layers_with_waves(const Slic3r::Print &print, double z_from, doubl
     return count;
 }
 
+// With the angle at the support threshold, as it is meant to be used, a layer counts as too flat by only
+// the few hundredths of a millimetre it steps out past 0.16 / tan(30°) = 0.28 mm.
 TEST_CASE("Walls sloping out flatter than the sloped wall angle get waves instead of support", "[WaveOverhang][WaveSlope]")
 {
     const auto slice = [](double angle, Slic3r::Print &print) {
         slice_with_tree_support(sloped_beam_mesh(), print, "tree_slim", 30, 0, 0, {
+            { "layer_height",                                 0.16 },
             { "support_critical_regions_only",                0 },
             { "line_width",                                   0.42 },
             { "wave_overhangs",                               1 },
@@ -662,9 +665,9 @@ TEST_CASE("Walls sloping out flatter than the sloped wall angle get waves instea
     };
     Slic3r::Print plain, sloped;
     slice(0., plain);
-    slice(40., sloped);
+    slice(30., sloped);
 
-    // The slope spans the 15 layers from z = 10 to 13.
+    // The slope spans the 18 layers from z = 10 to 13.
     CHECK(layers_with_waves(plain, 10.5, 13.) == 0);
     CHECK(layers_with_waves(sloped, 10.5, 13.) >= 10);
 

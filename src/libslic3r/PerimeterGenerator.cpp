@@ -1728,8 +1728,12 @@ void PerimeterGenerator::apply_sloped_wall_waves(const ExPolygon &island_region,
     const coord_t  spacing = this->perimeter_flow.scaled_spacing();
     // How far a layer may step out past the one below with its wall no flatter than the angle.
     const coord_t  allowed = coord_t(scale_(this->layer_height / std::tan(angle_deg * PI / 180.)));
-    // Where the island steps out further than that, leaving out what the waves already took.
-    const Polygons steep = opening(diff(island, expand(lower, float(allowed))), float(spacing / 4));
+    // Where the island steps out further than that. On a slope just past the angle the excess is a sliver
+    // a few hundredths of a millimetre wide, so only specks are dropped, not narrow strips.
+    Polygons steep;
+    for (ExPolygon &part : diff_ex(island, expand(lower, float(allowed))))
+        if (part.area() >= double(spacing) * double(spacing))
+            polygons_append(steep, to_polygons(std::move(part)));
     if (steep.empty())
         return;
     const Polygons strip = diff(intersection(diff(island, lower), expand(steep, float(allowed + spacing))),
@@ -1738,9 +1742,11 @@ void PerimeterGenerator::apply_sloped_wall_waves(const ExPolygon &island_region,
         return;
 
     // The island near the strip, so the waves have the layer below to grow out from. The strip is narrower
-    // than the walls, so no wall is kept around it: the walls over it are what the waves replace.
+    // than the walls, so no wall is kept around it: the walls over it are what the waves replace. The
+    // waves measure it from the edge of the layer below itself, not half a nozzle out as walls do, or a
+    // slope stepping out 0.3 mm would leave them a tenth of a millimetre.
     const ExPolygons wave_input = intersection_ex(island, expand(strip, float(3 * spacing)));
-    auto [wave_regions, filled_area] = generate_wave_overhang_paths(wave_input, this->lower_slices_polygons(), /*perimeter_count=*/0,
+    auto [wave_regions, filled_area] = generate_wave_overhang_paths(wave_input, lower, /*perimeter_count=*/0,
                                                                     /*additional_shell_count=*/0, *this->config, this->overhang_flow,
                                                                     this->m_scaled_resolution);
     if (wave_regions.empty() || filled_area.empty())
