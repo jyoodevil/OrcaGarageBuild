@@ -618,14 +618,20 @@ TEST_CASE("Smart waves across a straight shelf follow the seam mode", "[WaveOver
     CHECK(aligned.second > 4 * aligned.first);
 }
 
-// A 10 x 30 mm pillar under a beam whose long sides slope out at 25° from horizontal for 3 mm, like the
-// underside of a trough: 0.34 mm a 0.16 mm layer, less than the walls are wide, so waves never reach it
-// on their own.
+// A 10 x 30 mm pillar under a beam whose long sides slope out at 25° from horizontal for 3 mm, between two
+// end walls like the underside of a trough: 0.34 mm a 0.16 mm layer, less than the walls are wide, so
+// waves never reach it on their own. The end walls hold both ends of every strip of slope, which the
+// bridge check takes for a bridge.
 static TriangleMesh sloped_beam_mesh()
 {
-    // The pillar overlaps the beam rather than meeting it; a coplanar join slices ambiguously.
+    // The parts overlap rather than meeting; a coplanar join slices ambiguously.
     TriangleMesh       mesh = make_cube(10, 30, 10.5);
     const float        out  = float(3. / std::tan(25. * PI / 180.));
+    for (float y : { -3.f, 29.5f }) {
+        TriangleMesh end_wall = make_cube(10. + 2. * out + 4., 3.5, 16.);
+        end_wall.translate(-out - 2.f, y, 0.f);
+        mesh.merge(end_wall);
+    }
     std::vector<Vec3f> corners;
     for (float y : { 0.f, 30.f })
         for (const Vec2f &xz : { Vec2f(0.f, 10.f), Vec2f(10.f, 10.f), Vec2f(-out, 13.f), Vec2f(10.f + out, 13.f),
@@ -676,4 +682,31 @@ TEST_CASE("Walls sloping out flatter than the sloped wall angle get waves instea
     INFO(supported << " support points with walls on the slope, " << waved << " with waves");
     REQUIRE(supported > 0);
     CHECK(waved < supported / 4);
+}
+
+// The sloped wall waves skip the bridge check, so a deck's first layer, which steps out over air much
+// further than any slope, has to be kept from them: it stays a bridge.
+TEST_CASE("Sloped wall waves leave a bridge alone", "[WaveOverhang][WaveSlope]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",                    0.16 },
+        { "line_width",                      0.42 },
+        { "wave_overhangs",                  1 },
+        { "wave_overhang_sloped_wall_angle", 30 },
+    });
+    Slic3r::Print print;
+    Slic3r::Test::init_and_process_print({ floating_deck_mesh() }, print, config);
+
+    size_t bridge_layers = 0;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        if (layer->print_z < 8.9 || layer->print_z > 12.)
+            continue;
+        std::vector<const ExtrusionPath *> bridges;
+        for (const LayerRegion *layerm : layer->regions())
+            collect_paths(&layerm->fills, [](const ExtrusionPath &p) { return p.role() == erBridgeInfill; }, bridges);
+        bridge_layers += bridges.empty() ? 0 : 1;
+    }
+    CHECK(bridge_layers >= 1);
+    CHECK(layers_with_waves(print, 8.9, 12.) == 0);
 }

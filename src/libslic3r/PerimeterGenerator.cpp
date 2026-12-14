@@ -1342,7 +1342,8 @@ static std::tuple<std::vector<ExtrusionPaths>, Polygons> generate_wave_overhang_
     int                      additional_shell_count_override,
     const PrintRegionConfig &region_config,
     const Flow              &overhang_flow,
-    double                   scaled_resolution)
+    double                   scaled_resolution,
+    bool                     wave_bridgeable = false)
 {
     WaveOverhangs::CommonParams params;
     params.perimeter_count        = perimeter_count;
@@ -1366,7 +1367,7 @@ static std::tuple<std::vector<ExtrusionPaths>, Polygons> generate_wave_overhang_
     params.minimum_wave_width   = region_config.wave_overhang_minimum_width.value;
     params.pattern              = region_config.wave_overhang_pattern.value;
     params.min_new_area         = region_config.wave_overhang_min_new_area.value;
-    params.use_instead_of_bridges = region_config.wave_overhangs_instead_of_bridges.value;
+    params.use_instead_of_bridges = region_config.wave_overhangs_instead_of_bridges.value || wave_bridgeable;
     params.corner_taper_enable    = region_config.wave_overhang_corner_taper_enable.value;
     params.line_spacing_corner    = region_config.wave_overhang_line_spacing_corner.value;
     params.corner_taper_distance  = region_config.wave_overhang_corner_taper_distance.value;
@@ -1736,7 +1737,14 @@ void PerimeterGenerator::apply_sloped_wall_waves(const ExPolygon &island_region,
             polygons_append(steep, to_polygons(std::move(part)));
     if (steep.empty())
         return;
-    const Polygons strip = diff(intersection(diff(island, lower), expand(steep, float(allowed + spacing))),
+    // Only what hangs past the layer below by no more than the walls are wide. A part reaching further is a
+    // real overhang, a shelf or a bridge, which the other waves or the bridge infill take.
+    const Polygons within_walls = expand(lower, float(this->config->wall_loops.value * spacing + spacing / 2));
+    Polygons       hanging;
+    for (ExPolygon &part : diff_ex(island, lower))
+        if (diff(to_polygons(part), within_walls).empty())
+            polygons_append(hanging, to_polygons(std::move(part)));
+    const Polygons strip = diff(intersection(hanging, expand(steep, float(allowed + spacing))),
                                 this->out_wave_overhang_covered_polygons);
     if (strip.empty())
         return;
@@ -1744,14 +1752,16 @@ void PerimeterGenerator::apply_sloped_wall_waves(const ExPolygon &island_region,
     // The island near the strip, so the waves have the layer below to grow out from. The strip is narrower
     // than the walls, so no wall is kept around it: the walls over it are what the waves replace. The
     // waves measure it from the edge of the layer below itself, not half a nozzle out as walls do, or a
-    // slope stepping out 0.3 mm would leave them a tenth of a millimetre.
+    // slope stepping out 0.3 mm would leave them a tenth of a millimetre. The strip rests on the layer below
+    // all along its length, so it is no bridge; but where its ends meet walls, as a trough's do, the hull of
+    // what holds it covers it and the bridge check would hand it back to the walls and their support.
     const ExPolygons wave_input = intersection_ex(island, expand(strip, float(3 * spacing)));
     auto [wave_regions, filled_area] = generate_wave_overhang_paths(wave_input, lower, /*perimeter_count=*/0,
                                                                     /*additional_shell_count=*/0, *this->config, this->overhang_flow,
-                                                                    this->m_scaled_resolution);
+                                                                    this->m_scaled_resolution, /*wave_bridgeable=*/true);
     if (wave_regions.empty() || filled_area.empty())
         return;
-    // The parts of the strip the waves took. One they left as bridgeable keeps its walls and its support.
+    // The parts of the strip the waves took.
     Polygons         waved;
     const ExPolygons filled = union_ex(filled_area);
     for (ExPolygon &part : union_ex(strip))
