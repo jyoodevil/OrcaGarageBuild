@@ -404,9 +404,55 @@ struct PerimeterGeneratorArachneExtrusion
     bool is_contour = false;
 };
 
+// OrcaGarageBuild: brick layers. The inset of an island's innermost wall.
+static int innermost_inset(const std::vector<PerimeterGeneratorArachneExtrusion> &pg_extrusions)
+{
+    int innermost = 0;
+    for (const PerimeterGeneratorArachneExtrusion &pg_extrusion : pg_extrusions)
+        innermost = std::max(innermost, int(pg_extrusion.extrusion->inset_idx));
+    return innermost;
+}
+
+// OrcaGarageBuild: brick layers raise every other inner wall, those with an odd inset, from the second layer up. Never
+// the innermost wall: the infill prints beside it afterwards and would pass a raised wall at the lower height.
+static bool brick_layer_wall(const PerimeterGenerator &perimeter_generator, int inset_idx, int innermost)
+{
+    return perimeter_generator.config->staggered_perimeters &&
+           perimeter_generator.layer_id > perimeter_generator.object_config->raft_layers &&
+           inset_idx % 2 == 1 && inset_idx < innermost;
+}
+
+// OrcaGarageBuild: a brick layer wall prints half a layer up, its band spanning the middles of this layer and the
+// one above. Right above the first layer it fills down to the top of that layer too, one and a half layers of
+// material, and where the layer above does not cover it, a top, it prints at the layer height with the half layer
+// left, so the wall ends flush. A wall both right above the first layer and at a top stays an ordinary wall.
+static void set_brick_layer(const PerimeterGenerator &perimeter_generator, const Polygons &upper, ExtrusionPath &path)
+{
+    const bool     first = perimeter_generator.layer_id == perimeter_generator.object_config->raft_layers + 1;
+    const Polyline line  = path.polyline.to_polyline();
+    const bool     top   = line.length() <= 0. || total_length(intersection_pl(Polylines{ line }, upper)) < 0.5 * line.length();
+    if (first && top)
+        return;
+    path.z_offset             = top ? 0.f : 0.5f;
+    path.extrusion_multiplier = first ? 1.5f : top ? 0.5f : 1.f;
+}
+
 static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& perimeter_generator, std::vector<PerimeterGeneratorArachneExtrusion>& pg_extrusions,
     bool &steep_overhang_contour, bool &steep_overhang_hole)
 {
+    // OrcaGarageBuild: brick layers. The layer above, near this island, to find where a raised wall reaches a top.
+    const int innermost = innermost_inset(pg_extrusions);
+    Polygons  upper;
+    if (perimeter_generator.config->staggered_perimeters && perimeter_generator.upper_slices != nullptr) {
+        BoundingBox island_box;
+        for (const PerimeterGeneratorArachneExtrusion &pg_extrusion : pg_extrusions)
+            for (const Arachne::ExtrusionJunction &junction : pg_extrusion.extrusion->junctions)
+                island_box.merge(junction.p);
+        if (island_box.defined)
+            upper = ClipperUtils::clip_clipper_polygons_with_subject_bbox(to_polygons(*perimeter_generator.upper_slices),
+                                                                          island_box.inflated(scale_(1.)));
+    }
+
     // Detect steep overhangs
     bool overhangs_reverse = perimeter_generator.config->overhang_reverse &&
                              perimeter_generator.layer_id % 2 == 1;  // Only calculate overhang degree on even (from GUI POV) layers
@@ -558,6 +604,10 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
 
             extrusion_paths_append(paths, *extrusion, role, is_external ? perimeter_generator.ext_perimeter_flow : perimeter_generator.perimeter_flow);
         }
+
+        if (brick_layer_wall(perimeter_generator, extrusion->inset_idx, innermost))
+            for (ExtrusionPath &path : paths)
+                set_brick_layer(perimeter_generator, upper, path);
 
         // Append paths to collection.
         if (!paths.empty()) {
@@ -3313,7 +3363,8 @@ void PerimeterGenerator::process_arachne()
         }
 
        // printf("New Layer: Layer ID %d\n",layer_id); //debug - new layer
-        if (this->config->wall_sequence == WallSequence::InnerOuterInner && layer_id > 0) { // only enable inner outer inner algorithm after first layer
+        // OrcaGarageBuild: brick layers put the raised walls last, see below, which inner-outer-inner would undo.
+        if (this->config->wall_sequence == WallSequence::InnerOuterInner && layer_id > 0 && !this->config->staggered_perimeters) { // only enable inner outer inner algorithm after first layer
             if (ordered_extrusions.size() > 2) { // 3 walls minimum needed to do inner outer inner ordering
                 int position = 0; // index to run the re-ordering for multiple external perimeters in a single island.
                 int arr_i, arr_j = 0;    // indexes to run through the walls in the for loops
@@ -3410,6 +3461,16 @@ void PerimeterGenerator::process_arachne()
             }
         }
         
+        // OrcaGarageBuild: brick layers print the raised walls after the others, so the nozzle never passes beside one
+        // at the lower height.
+        if (this->config->staggered_perimeters) {
+            const int innermost = innermost_inset(ordered_extrusions);
+            std::stable_partition(ordered_extrusions.begin(), ordered_extrusions.end(),
+                                  [this, innermost](const PerimeterGeneratorArachneExtrusion &e) {
+                                      return !brick_layer_wall(*this, e.extrusion->inset_idx, innermost);
+                                  });
+        }
+
         bool steep_overhang_contour = false;
         bool steep_overhang_hole    = false;
         if (!config->overhang_reverse) {

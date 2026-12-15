@@ -9294,16 +9294,21 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
     const bool path_on_first_layer = this->on_first_layer(path_point_mm);
 
     const ExtrusionPathSloped* sloped = dynamic_cast<const ExtrusionPathSloped*>(&path);
+    // OrcaGarageBuild: brick layers print a raised wall z_offset of its height above the layer; a scarf seam on it
+    // slopes up to that raised height.
+    const bool   brick_raised = sloped == nullptr && !path.z_contoured && path.z_offset != 0.f;
+    const double target_z     = brick_raised ? m_nominal_z + path.z_offset * path.height : m_nominal_z;
 
     const auto get_sloped_z = [&sloped, this](double z_ratio) {
         const auto height = sloped->height;
-        return lerp(m_nominal_z - height, m_nominal_z, z_ratio);
+        const auto top    = m_nominal_z + sloped->z_offset * height;
+        return lerp(top - height, top, z_ratio);
     };
 
     bool slope_need_z_travel = false;
     if (sloped != nullptr && !sloped->is_flat()) {
-        auto target_z = get_sloped_z(sloped->slope_begin.z_ratio);
-        slope_need_z_travel = m_writer.will_move_z(target_z);
+        const double slope_z = get_sloped_z(sloped->slope_begin.z_ratio);
+        slope_need_z_travel = m_writer.will_move_z(slope_z);
     }
     // OrcaGarageBuild: an ooze test object parks and waits before the move to its restart point.
     if (m_ooze_pending)
@@ -9322,6 +9327,8 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
             z =  get_sloped_z(sloped->slope_begin.z_ratio);
         } else if (path.z_contoured && !path.polyline.lines().empty()) {
             z = unscale_(path.polyline.lines().begin()->a.z()) + m_nominal_z;
+        } else if (brick_raised) {
+            z = target_z;
         }
 
         gcode += this->travel_to(first_point, path.role(), "move to first " + description + " point", z);
@@ -9330,7 +9337,7 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
         if (!slope_need_z_travel && (_last_pos_undefined || m_need_change_layer_lift_z)) {
             const std::string z_sync_comment = _last_pos_undefined ?
                 "ensure Z matches planned layer height" : ""; // no comment for normal layer-Z lift
-            gcode += this->writer().travel_to_z(m_nominal_z, z_sync_comment, true);
+            gcode += this->writer().travel_to_z(target_z, z_sync_comment, true);
         }
         m_need_change_layer_lift_z = false;
     }
@@ -9344,8 +9351,8 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
     }
     if (!path.z_contoured && sloped == nullptr) {
         double current_z = m_writer.get_position().z();
-        if (GCodeFormatter::quantize_xyzf(current_z) != GCodeFormatter::quantize_xyzf(m_nominal_z)) {
-            gcode += this->writer().travel_to_z(m_nominal_z, "reset Z after contouring", true);
+        if (GCodeFormatter::quantize_xyzf(current_z) != GCodeFormatter::quantize_xyzf(target_z)) {
+            gcode += this->writer().travel_to_z(target_z, brick_raised ? "raise Z for brick layer wall" : "reset Z after contouring", true);
         }
     }
 
@@ -9512,8 +9519,11 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
     // OrcaGarageBuild: as a function of the geometric flow, so a dry lead-in into a wall can size its ooze restart by
     // the wall's flow through the same ratios.
     const auto effective_mm3_per_mm = [&](double mm3_per_mm) {
-        auto _mm3_per_mm = mm3_per_mm * this->config().print_flow_ratio;
+        auto _mm3_per_mm = mm3_per_mm * path.extrusion_multiplier * this->config().print_flow_ratio;
         _mm3_per_mm *= filament_flow_ratio;
+        // OrcaGarageBuild: brick layer walls, the raised ones and those starting or ending a raised stack.
+        if (path.role() == erPerimeter && (path.z_offset != 0.f || path.extrusion_multiplier != 1.f))
+            _mm3_per_mm *= m_config.staggered_perimeter_flow_ratio.value;
 
         if (path.role() == erTopSolidInfill) {
             _mm3_per_mm *= NOZZLE_CONFIG(top_solid_infill_flow_ratio);
@@ -10485,6 +10495,10 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
         const double min_wave_time = m_config.wave_overhang_min_wave_time.value;
         if (min_wave_time > 0. && region_time_s < min_wave_time) {
             const double dwell_ms = (min_wave_time - region_time_s) * 1000.;
+            // OrcaGarageBuild: lift off the end of the line for the dwell. A hot nozzle resting on the soft end of a
+            // wave line for seconds melts it into a ball and pulls a string when it leaves. Uses the filament's Z hop.
+            if (m_writer.get_zhop() == 0.)
+                gcode += m_writer.eager_lift(LiftType::NormalLift);
             char buf[64];
             snprintf(buf, sizeof(buf), "G4 P%d ; wave-overhang min_wave_time dwell\n", int(dwell_ms + 0.5));
             gcode += buf;

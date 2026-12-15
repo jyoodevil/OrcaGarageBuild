@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -20,6 +21,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include <cmath>
@@ -27,6 +29,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -457,6 +460,41 @@ TEST_CASE("Wave nozzle temperature is held for the whole run of wave lines", "[W
     CHECK(restores == overrides);
     // The hotend is turned down while the first wave line is printed, not after it.
     CHECK(gcode.find("wave-overhang temp override") < gcode.find("; WAVE_OVERHANG_END"));
+}
+
+// A wave line printed faster than the min wave time waits out the rest at its end. The nozzle lifts by the Z hop for
+// that wait, so it does not rest on the soft end of the line and melt it into a ball.
+TEST_CASE("The nozzle lifts off the end of a wave line for the min wave time dwell", "[WaveOverhang][WaveDwell]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",                     0.2 },
+        { "line_width",                       0.42 },
+        { "wave_overhangs",                   1 },
+        { "wave_overhang_pattern",            "smart" },
+        { "wave_overhang_min_wave_time",      30 },
+        { "wave_overhang_end_retract_length", 0.5 },
+        { "z_hop",                            "0.4" },
+        { "retract_lift_above",               "0" },
+        { "retract_lift_below",               "0" },
+    });
+    Slic3r::Print print;
+    Slic3r::Model model;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>{ wave_shelf_mesh() }, print, model, config);
+    const std::string gcode = Slic3r::Test::gcode(print);
+
+    int    dwells          = 0;
+    double last_extrusion_z = 0.;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.extruding(self) && line.dist_XY(self) > EPSILON)
+            last_extrusion_z = self.z();
+        else if (line.cmd_is("G4") && line.comment().find("min_wave_time dwell") != std::string_view::npos) {
+            ++ dwells;
+            CHECK_THAT(self.z() - last_extrusion_z, Catch::Matchers::WithinAbs(0.4, 0.01));
+        }
+    });
+    REQUIRE(dwells > 3);
 }
 
 // The shelf reaches 40 mm past the cube, so a 20 mm reach puts rows at 20 mm and under the tip.

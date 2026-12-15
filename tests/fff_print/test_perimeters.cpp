@@ -25,6 +25,7 @@
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
 #include <limits>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1375,4 +1376,158 @@ TEST_CASE("Changing the brim updates the wall order of the first layer", "[Perim
     // The change does turn the first layer around.
     REQUIRE(before != fresh);
     CHECK(after == fresh);
+}
+
+namespace {
+
+DynamicPrintConfig brick_layers_config(const char *wall_generator, bool staggered_perimeters)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "wall_generator",             wall_generator },
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "wall_loops",                 6 },
+        { "sparse_infill_density",      "15%" },
+        { "staggered_perimeters",       staggered_perimeters },
+    });
+    return config;
+}
+
+// A wall loop as brick layers leave it: its inset, and the height and flow factor of its paths when they all agree.
+struct BrickWall {
+    int   inset;
+    float z_offset;
+    float extrusion_multiplier;
+    bool  uniform;
+};
+
+// The wall loops of every layer of a one island print, in the order they print.
+std::vector<std::vector<BrickWall>> brick_walls(const Print &print)
+{
+    std::vector<std::vector<BrickWall>> layers;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        std::vector<BrickWall> &walls = layers.emplace_back();
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *island : region->perimeters.entities)
+                for (const ExtrusionEntity *entity : static_cast<const ExtrusionEntityCollection*>(island)->entities)
+                    if (const auto *loop = dynamic_cast<const ExtrusionLoop*>(entity)) {
+                        const ExtrusionPath &first = loop->paths.front();
+                        const bool uniform = std::all_of(loop->paths.begin(), loop->paths.end(), [&first](const ExtrusionPath &path) {
+                            return path.z_offset == first.z_offset && path.extrusion_multiplier == first.extrusion_multiplier;
+                        });
+                        walls.push_back({ loop->inset_idx, first.z_offset, first.extrusion_multiplier, uniform });
+                    }
+    }
+    return layers;
+}
+
+// The number of extruding moves at each height of the G-code, the heights in hundredths of a millimeter.
+std::map<long, int> extrusion_heights(const std::string &gcode)
+{
+    std::map<long, int> heights;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&heights](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.extruding(self) && line.dist_XY(self) > EPSILON)
+            ++ heights[std::lround(self.z() * 100.)];
+    });
+    return heights;
+}
+
+} // namespace
+
+// With six walls a 20mm cube has insets 0 to 5. Brick layers raise the odd ones, 1 and 3, half a layer, but never the
+// outer wall and never the innermost wall, inset 5, that the infill prints beside.
+TEST_CASE("Brick layers raise every other inner wall half a layer", "[Perimeters][BrickLayers]")
+{
+    Print print;
+    init_and_process_print({ make_cube(20., 20., 10.) }, print, brick_layers_config("arachne", true));
+    const std::vector<std::vector<BrickWall>> layers = brick_walls(print);
+    // 10mm at 0.2mm layers.
+    REQUIRE(layers.size() == 50);
+
+    // The layers between the first raised layer and the top.
+    for (size_t i = 2; i + 1 < layers.size(); ++ i) {
+        CAPTURE(i);
+        REQUIRE(layers[i].size() == 6);
+        for (const BrickWall &wall : layers[i]) {
+            CAPTURE(wall.inset);
+            CHECK(wall.uniform);
+            const bool raised = wall.inset == 1 || wall.inset == 3;
+            CHECK_THAT(wall.z_offset, Catch::Matchers::WithinAbs(raised ? 0.5 : 0., EPSILON));
+            CHECK_THAT(wall.extrusion_multiplier, Catch::Matchers::WithinAbs(1., EPSILON));
+        }
+    }
+}
+
+// The raised walls stand half a layer above the others. The first of them fills the half layer below it as well, with
+// one and a half times the flow, and on the top layer they print at the layer height with half the flow, so the walls
+// start and end flush with the rest of the print.
+TEST_CASE("Brick layers start and end the raised walls flush", "[Perimeters][BrickLayers]")
+{
+    Print print;
+    init_and_process_print({ make_cube(20., 20., 10.) }, print, brick_layers_config("arachne", true));
+    const std::vector<std::vector<BrickWall>> layers = brick_walls(print);
+    REQUIRE(layers.size() == 50);
+
+    for (const BrickWall &wall : layers.front()) {
+        CAPTURE(wall.inset);
+        CHECK_THAT(wall.z_offset, Catch::Matchers::WithinAbs(0., EPSILON));
+        CHECK_THAT(wall.extrusion_multiplier, Catch::Matchers::WithinAbs(1., EPSILON));
+    }
+    for (const BrickWall &wall : layers[1]) {
+        CAPTURE(wall.inset);
+        const bool raised = wall.inset == 1 || wall.inset == 3;
+        CHECK_THAT(wall.z_offset, Catch::Matchers::WithinAbs(raised ? 0.5 : 0., EPSILON));
+        CHECK_THAT(wall.extrusion_multiplier, Catch::Matchers::WithinAbs(raised ? 1.5 : 1., EPSILON));
+    }
+    for (const BrickWall &wall : layers.back()) {
+        CAPTURE(wall.inset);
+        const bool raised = wall.inset == 1 || wall.inset == 3;
+        CHECK_THAT(wall.z_offset, Catch::Matchers::WithinAbs(0., EPSILON));
+        CHECK_THAT(wall.extrusion_multiplier, Catch::Matchers::WithinAbs(raised ? 0.5 : 1., EPSILON));
+    }
+}
+
+// The nozzle must never pass beside a raised wall at the lower height, so each island prints its raised walls last.
+TEST_CASE("Brick layers print the raised walls after the other walls", "[Perimeters][BrickLayers]")
+{
+    Print print;
+    init_and_process_print({ make_cube(20., 20., 10.) }, print, brick_layers_config("arachne", true));
+    const std::vector<std::vector<BrickWall>> layers = brick_walls(print);
+    REQUIRE(layers.size() == 50);
+
+    for (size_t i = 1; i < layers.size(); ++ i) {
+        CAPTURE(i);
+        bool seen_raised = false;
+        for (const BrickWall &wall : layers[i]) {
+            CAPTURE(wall.inset);
+            const bool raised = wall.inset == 1 || wall.inset == 3;
+            if (! raised)
+                CHECK_FALSE(seen_raised);
+            seen_raised |= raised;
+        }
+    }
+}
+
+// Raised walls print half a 0.2mm layer up, at heights off the layer grid; without brick layers, and with the classic
+// wall generator, which brick layers do not cover, every extrusion stays on the grid.
+TEST_CASE("Brick layers print the raised walls half a layer up", "[Perimeters][BrickLayers]")
+{
+    auto off_grid_moves = [](const char *wall_generator, bool staggered_perimeters) {
+        int moves = 0;
+        for (const auto &[height, count] : extrusion_heights(slice({ make_cube(20., 20., 10.) }, brick_layers_config(wall_generator, staggered_perimeters))))
+            if (height % 20 != 0)
+                moves += count;
+        return moves;
+    };
+    CHECK(off_grid_moves("arachne", true) > 0);
+    CHECK(off_grid_moves("arachne", false) == 0);
+    CHECK(off_grid_moves("classic", true) == 0);
+
+    // The middle of the cube: the raised walls of the layer at 5mm print at 5.1mm.
+    const std::map<long, int> heights = extrusion_heights(slice({ make_cube(20., 20., 10.) }, brick_layers_config("arachne", true)));
+    const auto raised = heights.find(510);
+    REQUIRE(raised != heights.end());
+    CHECK(raised->second > 0);
 }

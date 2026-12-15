@@ -199,6 +199,11 @@ public:
     int8_t wave_overhang_floor_distance = 0;
     double smooth_speed = 0;
     bool z_contoured = false;
+    // OrcaGarageBuild: brick layers. Height above the layer the path prints at, as a fraction of its own height, and
+    // a factor on its flow: a raised wall prints half a layer up, and the first and last raised walls of a stack fill
+    // the half layer below or above it.
+    float z_offset = 0.f;
+    float extrusion_multiplier = 1.f;
 
     ExtrusionPath() : mm3_per_mm(-1), width(-1), height(-1), m_role(erNone), m_no_extrusion(false) {}
     ExtrusionPath(ExtrusionRole role) : mm3_per_mm(-1), width(-1), height(-1), m_role(role), m_no_extrusion(false) {}
@@ -218,6 +223,8 @@ public:
         , wave_overhang_floor_distance(rhs.wave_overhang_floor_distance)
         , smooth_speed(rhs.smooth_speed)
         , z_contoured(rhs.z_contoured)
+        , z_offset(rhs.z_offset)
+        , extrusion_multiplier(rhs.extrusion_multiplier)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
         , m_no_extrusion(rhs.m_no_extrusion)
@@ -236,6 +243,8 @@ public:
         , wave_overhang_floor_distance(rhs.wave_overhang_floor_distance)
         , smooth_speed(rhs.smooth_speed)
         , z_contoured(rhs.z_contoured)
+        , z_offset(rhs.z_offset)
+        , extrusion_multiplier(rhs.extrusion_multiplier)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
         , m_no_extrusion(rhs.m_no_extrusion)
@@ -254,6 +263,8 @@ public:
         , wave_overhang_floor_distance(rhs.wave_overhang_floor_distance)
         , smooth_speed(rhs.smooth_speed)
         , z_contoured(rhs.z_contoured)
+        , z_offset(rhs.z_offset)
+        , extrusion_multiplier(rhs.extrusion_multiplier)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
         , m_no_extrusion(rhs.m_no_extrusion)
@@ -272,6 +283,8 @@ public:
         , wave_overhang_floor_distance(rhs.wave_overhang_floor_distance)
         , smooth_speed(rhs.smooth_speed)
         , z_contoured(rhs.z_contoured)
+        , z_offset(rhs.z_offset)
+        , extrusion_multiplier(rhs.extrusion_multiplier)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
         , m_no_extrusion(rhs.m_no_extrusion)
@@ -291,6 +304,8 @@ public:
         this->wave_overhang_floor_distance = rhs.wave_overhang_floor_distance;
         this->smooth_speed = rhs.smooth_speed;
         this->z_contoured = rhs.z_contoured;
+        this->z_offset = rhs.z_offset;
+        this->extrusion_multiplier = rhs.extrusion_multiplier;
         this->overhang_degree = rhs.overhang_degree;
         this->curve_degree = rhs.curve_degree;
         this->polyline = rhs.polyline;
@@ -310,6 +325,8 @@ public:
         this->wave_overhang_floor_distance = rhs.wave_overhang_floor_distance;
         this->smooth_speed = rhs.smooth_speed;
         this->z_contoured = rhs.z_contoured;
+        this->z_offset = rhs.z_offset;
+        this->extrusion_multiplier = rhs.extrusion_multiplier;
         this->overhang_degree = rhs.overhang_degree;
         this->curve_degree = rhs.curve_degree;
         this->polyline = std::move(rhs.polyline);

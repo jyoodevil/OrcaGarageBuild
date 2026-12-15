@@ -6475,6 +6475,29 @@ void PrintConfigDef::init_fff_params()
     def->max = 1000;
     def->set_default_value(new ConfigOptionInt(2));
     
+    def = this->add("staggered_perimeters", coBool);
+    def->label = L("Brick layers");
+    def->category = L("Strength");
+    def->tooltip = L("Print every other inner wall half a layer higher, so the walls overlap like bricks and no layer line "
+                     "runs straight through the wall. The outer wall and the innermost wall stay at the layer height, and "
+                     "the raised walls print after the others on each layer, so the nozzle never passes beside a raised "
+                     "wall at the lower height. A raised stack starts with one and a half times the flow above the first "
+                     "layer and ends flush at a top surface with half. Arachne wall generator only, and best with Only one wall on "
+                     "top surfaces off, which leaves a raised wall under the top surface infill.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("staggered_perimeter_flow_ratio", coFloat);
+    def->label = L("Brick layer flow ratio");
+    def->category = L("Strength");
+    def->tooltip = L("Flow of the brick layer walls, the raised ones and those starting or ending a raised stack, as a "
+                     "factor on the wall flow. Raised walls leave small voids where they meet the walls beside them; "
+                     "a little more flow, such as 1.05 to 1.1, fills them.");
+    def->min = 0.5;
+    def->max = 2;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1));
+
     def = this->add("alternate_extra_wall", coBool);
     def->label = L("Alternate extra wall");
     def->category = L("Strength");
