@@ -325,6 +325,40 @@ TEST_CASE("Max bridge length counts the stepped top of a doorway as a bridge acr
     REQUIRE(bridge_limited_points(stepped_slot_mesh(), 30.) == 0);
 }
 
+// An overhang this close to the bed gets its contact and both interface layers straight down to the
+// bed, with no tree under them. Those interface layers must still be printed.
+TEST_CASE("Organic support under an overhang just above the bed reaches the bed", "[TreeSupport][OrganicBedRoof]")
+{
+    // A 10 mm column with a 20 mm shelf off its side whose underside is 0.8 mm above the bed.
+    TriangleMesh mesh  = make_cube(10, 10, 10);
+    TriangleMesh shelf = make_cube(21, 10, 2);
+    // The shelf overlaps the column rather than touching it; a coplanar join slices ambiguously.
+    shelf.translate(9.f, 0.f, 0.8f);
+    mesh.merge(shelf);
+
+    // Layers are 0.2 mm, so the shelf starts on the layer printed at z = 1.0. One empty 0.2 mm gap
+    // layer puts the contact at z = 0.6, and the two interface layers under it at z = 0.4 and 0.2.
+    Slic3r::Print print;
+    slice_with_tree_support(mesh, print, "organic", 30, 1, 0, {
+        { "initial_layer_print_height",       0.2 },
+        { "support_top_z_distance",           0.2 },
+        { "support_interface_top_layers",     2 },
+        { "independent_support_layer_height", 0 },
+    });
+
+    for (const double z : { 0.2, 0.4, 0.6 }) {
+        CAPTURE(z);
+        size_t points = 0;
+        for (const SupportLayer *layer : print.objects().front()->support_layers())
+            if (std::abs(layer->print_z - z) < EPSILON) {
+                Points layer_points;
+                layer->support_fills.collect_points(layer_points);
+                points += layer_points.size();
+            }
+        REQUIRE(points > 0);
+    }
+}
+
 // Waves on one overhang take the support only from the area they cover, not from the rest of their layer.
 TEST_CASE("Tree support holds up a long bridge on a layer where waves cover another overhang", "[TreeSupport][WaveSupport]")
 {
